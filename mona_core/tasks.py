@@ -32,15 +32,40 @@ MAX_STORED_MODELS = 10
 MIN_TRAINING_POINTS = 30
 PROMETHEUS_TIMEOUT_SECONDS = 5.0
 
-CPU_QUERY = (
-    "100 * (1 - avg by (job) ("
-    'rate(node_cpu_seconds_total{physical_pc="true",mode="idle"}[1m])))'
-)
-RAM_QUERY = (
+
+_WIN_RAM_OS = (
     "avg by (job) ((1 - ("
-    'node_memory_MemAvailable_bytes{physical_pc="true"} / '
-    'node_memory_MemTotal_bytes{physical_pc="true"})) * 100)'
+    'windows_os_physical_memory_free_bytes{physical_pc="true"} / '
+    'windows_cs_physical_memory_bytes{physical_pc="true"})) * 100)'
 )
+_WIN_RAM_MEMORY = (
+    "avg by (job) ((1 - ("
+    'windows_memory_available_bytes{physical_pc="true"} / '
+    'windows_cs_physical_memory_bytes{physical_pc="true"})) * 100)'
+)
+
+EXPORTER_QUERIES: dict[str, tuple[str, str]] = {
+    "linux": (
+        "100 * (1 - avg by (job) ("
+        'rate(node_cpu_seconds_total{physical_pc="true",mode="idle"}[1m])))',
+        "avg by (job) ((1 - ("
+        'node_memory_MemAvailable_bytes{physical_pc="true"} / '
+        'node_memory_MemTotal_bytes{physical_pc="true"})) * 100)',
+    ),
+    "windows": (
+        "100 * (1 - avg by (job) ("
+        'rate(windows_cpu_time_total{physical_pc="true",mode="idle"}[1m])))',
+        f"({_WIN_RAM_OS}) or ({_WIN_RAM_MEMORY})",
+    ),
+}
+
+
+def _union(queries) -> str:
+    return " or ".join(f"({q})" for q in queries)
+
+
+CPU_QUERY = _union(cpu for cpu, _ in EXPORTER_QUERIES.values())
+RAM_QUERY = _union(ram for _, ram in EXPORTER_QUERIES.values())
 
 
 def _query_prometheus(client: httpx2.Client, query: str) -> dict[str, float]:
@@ -65,14 +90,27 @@ def _query_prometheus(client: httpx2.Client, query: str) -> dict[str, float]:
         return {}
 
 
-def _parse_exporters() -> dict[str, str]:
-    """Parse EXPORTERS="name:ip,name:ip" into {name: ip}."""
-    exporters: dict[str, str] = {}
+def _parse_exporters() -> dict[str, tuple[str, int]]:
+    """Parse EXPORTERS="name:ip[:port],..." into {name: (ip, port)}."""
+    exporters: dict[str, tuple[str, int]] = {}
     for entry in os.getenv("EXPORTERS", "").split(","):
-        name, separator, ip = entry.partition(":")
-        name, ip = name.strip(), ip.strip()
-        if separator and name and ip:
-            exporters[name] = ip
+        parts = [part.strip() for part in entry.split(":")]
+        if len(parts) == 2:
+            name, ip = parts
+            port = 9100
+        elif len(parts) == 3:
+            name, ip, port_value = parts
+            try:
+                port = int(port_value)
+            except ValueError:
+                continue
+            if not 1 <= port <= 65535:
+                continue
+        else:
+            continue
+
+        if name and ip:
+            exporters[name] = (ip, port)
     return exporters
 
 
@@ -82,12 +120,13 @@ def collect_and_save():
     db = SessionLocal()
     try:
         existing = {device.name: device for device in db.scalars(select(Device)).all()}
-        for name, ip in _parse_exporters().items():
+        for name, (ip, port) in _parse_exporters().items():
             device = existing.get(name)
             if device is None:
-                db.add(Device(name=name, ip=ip, is_active=True))
-            elif device.ip != ip:
+                db.add(Device(name=name, ip=ip, port=port, is_active=True))
+            elif device.ip != ip or device.port != port:
                 device.ip = ip
+                device.port = port
         db.commit()
 
         active_devices = db.scalars(
