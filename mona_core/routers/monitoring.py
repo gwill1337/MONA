@@ -61,7 +61,7 @@ def get_prometheus_targets(db: Session = Depends(get_db)):
     for dev in devices:
         targets.append(
             {
-                "targets": [f"{dev.ip}:9100"],
+                "targets": [f"{dev.ip}:{dev.port}"],
                 "labels": {
                     "job": dev.name,
                     "physical_pc": "true",

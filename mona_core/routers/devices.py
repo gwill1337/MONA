@@ -38,7 +38,7 @@ def list_devices(
 def create_device(body: DeviceCreate, db: Session = Depends(get_db)) -> MessageResponse:
     logger.debug("Attempting to create device", extra={"payload": body.model_dump()})
 
-    dev = Device(ip=body.ip, name=body.name, is_active=body.is_active)
+    dev = Device(ip=body.ip, name=body.name, port=body.port, is_active=body.is_active)
     db.add(dev)
     try:
         db.commit()
@@ -47,7 +47,12 @@ def create_device(body: DeviceCreate, db: Session = Depends(get_db)) -> MessageR
         db.rollback()
         logger.warning(
             "Device creating conflict error for device:",
-            extra={"ip": body.ip, "device": body.name, "is_active": body.is_active},
+            extra={
+                "ip": body.ip,
+                "port": body.port,
+                "device": body.name,
+                "is_active": body.is_active,
+            },
         )
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -61,7 +66,12 @@ def create_device(body: DeviceCreate, db: Session = Depends(get_db)) -> MessageR
         )
     logger.info(
         "Device created",
-        extra={"ip": body.ip, "device": body.name, "is_active": body.is_active},
+        extra={
+            "ip": body.ip,
+            "port": body.port,
+            "device": body.name,
+            "is_active": body.is_active,
+        },
     )
     return MessageResponse(message="Device created")
 

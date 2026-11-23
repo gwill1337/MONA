@@ -3,6 +3,7 @@ from typing import Annotated, Literal
 
 import bcrypt
 from sqlalchemy import (
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -31,6 +32,12 @@ class Device(Base):
 
     id: Mapped[int_pk]
     ip: Mapped[str]
+    port: Mapped[int] = mapped_column(
+        CheckConstraint("port >= 1 AND port <= 65535", name="check_device_port_range"),
+        default=9100,
+        server_default="9100",
+        nullable=False,
+    )
     name: Mapped[str] = mapped_column(unique=True)
     is_active: Mapped[bool] = mapped_column(default=True)
 

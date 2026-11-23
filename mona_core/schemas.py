@@ -28,6 +28,7 @@ class UserGetOut(BaseModel):
 class DeviceOut(BaseModel):
     id: int
     ip: str
+    port: int
     name: str
     is_active: bool = True
 

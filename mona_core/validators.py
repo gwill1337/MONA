@@ -1,5 +1,6 @@
 import ipaddress
 import re
+from typing import Optional
 
 from pydantic import BaseModel, field_validator
 
@@ -8,6 +9,7 @@ DEVICE_NAME_RE = re.compile(r"^[a-zA-Z0-9_-]{1,15}$")
 
 class DeviceCreate(BaseModel):
     ip: str
+    port: Optional[int] = 9100
     name: str
     is_active: bool = True
 
