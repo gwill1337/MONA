@@ -10,6 +10,11 @@ interface AddDeviceModalProps {
 
 const DEVICE_NAME_RE = /^[a-zA-Z0-9_-]{1,15}$/;
 
+const isValidPort = (value: string): boolean => {
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 1 && n <= 65535;
+};
+
 function isValidIp(ip: string): boolean {
     const v = ip.trim();
 
@@ -19,19 +24,17 @@ function isValidIp(ip: string): boolean {
             (p) => /^\d{1,3}$/.test(p) && Number(p) <= 255 && p === String(Number(p))
         );
     }
-
-    // Lightweight IPv6 sanity check — the backend does the authoritative
-    // check with Python's `ipaddress` module, this is just for fast feedback.
     return /^[0-9a-fA-F:]+$/.test(v) && v.includes(":");
 }
 
 interface FieldErrors {
     ip?: string;
+    port?: string;
     name?: string;
 }
 
 export function AddDeviceModal({ onClose, onAdded }: AddDeviceModalProps) {
-    const [form, setForm] = useState({ ip: "", name: "", is_active: true });
+    const [form, setForm] = useState({ ip: "", port: "", name: "", is_active: true });
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState("");
     const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
@@ -40,6 +43,7 @@ export function AddDeviceModal({ onClose, onAdded }: AddDeviceModalProps) {
         const errs: FieldErrors = {};
         const name = form.name.trim();
         const ip = form.ip.trim();
+        const port = form.port.trim();
 
         if (!name) {
             errs.name = "Name is required.";
@@ -53,6 +57,12 @@ export function AddDeviceModal({ onClose, onAdded }: AddDeviceModalProps) {
             errs.ip = "Enter a valid IPv4 or IPv6 address.";
         }
 
+        if (!port) {
+            errs.port = "Device port is required.";
+        } else if (!isValidPort(port)) {
+            errs.port = "Enter a valid device port in range of 1 <= PORT <= 65535.";
+        }
+        
         setFieldErrors(errs);
         return Object.keys(errs).length === 0;
     };
@@ -150,6 +160,27 @@ export function AddDeviceModal({ onClose, onAdded }: AddDeviceModalProps) {
                             />
                             {fieldErrors.ip && (
                                 <p className="mt-1.5 text-xs text-red-400">{fieldErrors.ip}</p>
+                            )}
+                        </div>
+                        <div>
+                            <label className="block text-xs font-medium text-slate-400 mb-1.5 uppercase tracking-widest">
+                                Device Port
+                            </label>
+                            <input
+                                type="text"
+                                placeholder="9100"
+                                value={form.port}
+                                onChange={(e) => {
+                                    setForm((f) => ({ ...f, port: e.target.value }));
+                                    if (fieldErrors.port) setFieldErrors((fe) => ({ ...fe, port: undefined }));
+                                }}
+                                className={`w-full bg-slate-800/60 border text-white placeholder-slate-500 rounded-xl px-4 py-2.5 text-sm focus:outline-none transition-all font-mono ${fieldErrors.port
+                                    ? "border-red-500/70 focus:border-red-500"
+                                    : "border-slate-700/70 focus:border-white/65"
+                                    }`}
+                            />
+                            {fieldErrors.port && (
+                                <p className="mt-1.5 text-xs text-red-400">{fieldErrors.port}</p>
                             )}
                         </div>
                         <div className="flex items-center justify-between py-1">

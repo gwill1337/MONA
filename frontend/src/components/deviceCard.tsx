@@ -70,7 +70,7 @@ export function DeviceCard({ device, index, onDelete, onSwitchStatus }: DeviceCa
             <span className="text-slate-600"><WifiOff size={14} /></span>
           )}
           <span className="text-xs font-mono text-slate-400 group-hover:text-slate-300 transition-colors">
-            {device.ip}
+            {device.ip}:{device.port}
           </span>
         </div>
 
