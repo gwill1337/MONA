@@ -3,9 +3,10 @@ import {
     type TaskStatus, type TrainPhase, type TrainResponse, type TaskResultPayload, type ModelInfoResponse,
     type ModelListResponse, type ModelItem,
 } from "../types/Types";
+import { Link } from "react-router-dom";
 import { apiFetch } from "../api";
-import { parseTs } from "../helpers/helpers";
-import { AlertTriangle, BrainCircuit, ChevronDown, RotateCcw, Trash2, X, Zap } from "lucide-react";
+import { dashboardDeviceUrl, parseTs } from "../helpers/helpers";
+import { Activity, AlertTriangle, BrainCircuit, ChevronDown, ChevronRight, RotateCcw, Server, Trash2, X, Zap } from "lucide-react";
 
 // Backend timestamps may come without a timezone — parseTs treats them as UTC
 const fmtDateTime = (iso: string) => new Date(parseTs(iso)).toLocaleString("ru-RU");
@@ -40,6 +41,10 @@ export function ModelPanel({ onTrained }: { onTrained: () => void }) {
     }, []);
 
     useEffect(() => { fetchModelInfo(); fetchModels(); }, [fetchModelInfo, fetchModels]);
+    useEffect(() => {
+        const timer = setInterval(fetchModelInfo, 20000);
+        return () => clearInterval(timer);
+    }, [fetchModelInfo]);
     useEffect(() => () => { if (pollRef.current) clearInterval(pollRef.current); }, []);
 
     const startPolling = useCallback((taskId: string, prevPoints: number) => {
@@ -296,6 +301,36 @@ export function ModelPanel({ onTrained }: { onTrained: () => void }) {
                 </div>
                 <ChevronDown size={14} className={`text-slate-500 transition-transform shrink-0 ${expanded ? "rotate-180" : ""}`} />
             </button>
+
+            {hasModel && modelInfo.auto_device_count > 0 && (
+                <details className="group mx-4 mb-3 rounded-lg border border-amber-500/30 bg-amber-500/10 text-xs text-amber-400">
+                    <summary className="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-3 py-2 hover:bg-amber-500/10 focus-visible:outline-amber-400">
+                        <span>{modelInfo.auto_device_count === 1
+                            ? "1 device uses auto mode. Retrain the model with data from this device to include it."
+                            : `${modelInfo.auto_device_count} devices use auto mode. Retrain the model with data from these devices to include them.`}</span>
+                        <ChevronDown size={14} aria-hidden="true" className="shrink-0 transition-transform group-open:rotate-180" />
+                    </summary>
+                    <div className="flex justify-center border-t border-amber-500/15 px-3 py-3">
+                        <Link to={dashboardDeviceUrl(modelInfo.auto_devices)} state={{ showDashboard: true }}
+                            className="inline-flex min-h-9 items-center justify-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 text-amber-400 hover:bg-amber-500/20 px-3 py-2 text-center font-semibold focus-visible:outline-2 focus-visible:outline-amber-400 ">
+                            <Activity size={14} aria-hidden="true" className="shrink-0 text-amber-400" />
+                            View all auto devices
+                        </Link>
+                    </div>
+                    <ul className="mx-3 mb-3 max-h-48 divide-y divide-slate-700/50 overflow-y-auto rounded-lg border border-slate-700/50 bg-slate-950/70">
+                        {modelInfo.auto_devices.map(name => (
+                            <li key={name}>
+                                <Link to={dashboardDeviceUrl([name])} state={{ showDashboard: true }}
+                                    className="flex min-h-10 items-center gap-2.5 px-3 py-2 text-slate-200 hover:bg-slate-800/70 hover:text-white focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-gray-200">
+                                    <Server size={14} aria-hidden="true" className="shrink-0 text-slate-400" />
+                                    <span className="min-w-0 flex-1 break-all font-mono font-medium">{name}</span>
+                                    <ChevronRight size={13} aria-hidden="true" className="shrink-0 text-slate-500" />
+                                </Link>
+                            </li>
+                        ))}
+                    </ul>
+                </details>
+            )}
 
             {expanded && (
                 <div className="px-4 pb-4 space-y-3 border-t border-slate-700/30 pt-3">

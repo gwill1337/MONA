@@ -5,22 +5,8 @@ const DEVICE_COLORS = [
 export function getDeviceColor(i: number) { return DEVICE_COLORS[i % DEVICE_COLORS.length]; }
 
 // ─── URL helpers ──────────────────────────────────────────────────────────────
-export function getUrlDevices(): string[] {
-  const params = new URLSearchParams(window.location.search);
-  const raw = params.get("device");
-  if (!raw) return [];
-  return raw.split(",").map((s) => s.trim()).filter(Boolean);
-}
-
-export function setUrlDevices(devices: string[]) {
-  const params = new URLSearchParams(window.location.search);
-  if (devices.length === 0) {
-    params.delete("device");
-  } else {
-    params.set("device", devices.join(","));
-  }
-  const newUrl = `${window.location.pathname}${params.toString() ? "?" + params.toString() : ""}`;
-  window.history.replaceState(null, "", newUrl);
+export function dashboardDeviceUrl(devices: string[]): string {
+  return `/dashboard?${new URLSearchParams({ device: devices.join(",") })}`;
 }
 
 // ─── Time helpers ─────────────────────────────────────────────────────────────
