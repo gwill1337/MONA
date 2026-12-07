@@ -1,12 +1,26 @@
 # CHANGELOG
 
 All notable changes to this project will be documented in this file.
-# [v1.0.2] - 2026-11-17 - Backend Fix
+
+## [v1.1.0] - 2026-12-7 - UI/UX minor update
+### Added
+- backend: Added Windows exporter support and custom device ports.
+- infra: Added support for external Prometheus.
+- frontend: Added a device port field and responsive sidebar.
+- frontend: Added dashboard links for devices in auto mode.
+
+### Changed
+- frontend: Renamed "Custom" to "From/To" and displayed the time zone.
+
+### Fix
+- backend: New devices stay in auto mode until included in model training. Training skips devices with fewer than 30 usable samples.
+
+## [v1.0.2] - 2026-11-17 - Backend Fix
 ### Fix
 - mcp: Fixed mcp auth
 - backend: Fixed logout typo
 
-# [v1.0.1] - 2026-11-4 - MCP Fix
+## [v1.0.1] - 2026-11-4 - MCP Fix
 ### Fix
 - mcp: Fixed mcp
 

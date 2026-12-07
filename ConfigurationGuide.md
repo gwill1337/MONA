@@ -37,8 +37,8 @@ admin_password = ["change_me"]
 user_username  = ["user1"]
 user_password  = ["change_me"]
 
-# Physical PCs to monitor, format: jobName:host
-exporters = "pc-home:10.0.0.10,pc-test:10.0.0.8"
+# Physical PCs to monitor, format: jobName:host[:port] (port defaults to 9100)
+exporters = "pc-home:10.0.0.10,pc-test:10.0.0.8:9543"
 
 # Postgres (the password is generated automatically)
 postgres_user = "myuser"
@@ -93,8 +93,8 @@ ADMIN_PASSWORDS=change_me
 USER_USERNAMES=user1
 USER_PASSWORDS=change_me
 
-# Physical PCs to monitor, format: jobName:host
-EXPORTERS=pc-home:10.0.0.10,pc-test:10.0.0.8
+# Physical PCs to monitor, format: jobName:host[:port] (port defaults to 9100)
+EXPORTERS=pc-home:10.0.0.10,pc-test:10.0.0.8:9543
 ```
 
 ### 3. Start
@@ -152,10 +152,10 @@ Admins and users are separate lists. The username and password lists go in pairs
 
 ### Exporters
 
-Comma-separated `jobName:host` pairs for physical PCs.
+Comma-separated `jobName:host[:port]` entries for physical PCs. The port is optional and defaults to `9100`.
 
 ```hcl
-exporters = "pc-home:10.0.0.10,pc-test:10.0.0.8,pc-test2:10.0.1.1"
+exporters = "pc-home:10.0.0.10,pc-test:10.0.0.8:9543,pc-test2:10.0.1.1"
 ```
 
 ### Postgres
@@ -184,9 +184,9 @@ LOG_LEVEL_CELERY_BEAT   = ""
 LOG_LEVEL_CELERY_WORKER = ""
 ```
 
-### Postgres and Redis (built-in or external)
+### Postgres, Redis and Prometheus (built-in or external)
 
-By default, MONA starts its own Postgres and Redis. If you want to use an external service, set the matching flag to `false` and fill in the URL. For external Postgres (Supabase, etc.) you need an IPv4 address.
+By default, MONA starts its own Postgres, Redis and device-metrics Prometheus. If you want to use an external service, set the matching flag to `false` and fill in the URL. For external Postgres (Supabase, etc.) you need an IPv4 address.
 
 ```hcl
 postgres_enabled      = true
@@ -194,10 +194,12 @@ external_postgres_url = ""
 migration_enabled     = true
 redis_enabled         = true
 external_redis_url    = ""
+prometheus_enabled      = true
+external_prometheus_url = ""
 ```
 
-- `postgres_enabled` and `redis_enabled`: `true` starts the built-in service, `false` uses the external URL.
-- `external_postgres_url` and `external_redis_url`: connection strings for your own services. Used only when the flag above is `false`.
+- `postgres_enabled`, `redis_enabled` and `prometheus_enabled`: `true` starts the built-in service, `false` uses the external URL.
+- `external_postgres_url`, `external_redis_url` and `external_prometheus_url`: connection strings for your own services. Used only when the flag above is `false`.
 - `migration_enabled`: if `false`, Alembic migrations are not run when the infrastructure starts. This option works only in Terraform.
 
 ## Configuration `.env` for Docker Compose
@@ -240,14 +242,19 @@ lockout_seconds=300
 session_ttl=43200
 ```
 
-### External Postgres and Redis
+### External Postgres, Redis and Prometheus
 
-By default, MONA uses the built-in Postgres and Redis. To use external services, uncomment these lines and fill in the URLs. For external Postgres (Supabase, etc.) you need an IPv4 address.
+By default, MONA uses the built-in Postgres, Redis and Prometheus. To use external services, uncomment these lines and fill in the URLs. For external Postgres (Supabase, etc.) you need an IPv4 address.
 
 ```env
 #database_url=
 #redis_url=
+#prometheus_url=http://prometheus.example.org:9090
 ```
+
+With an external Prometheus, add `--scale prometheus=0` to the production Compose `up` command to skip the bundled container.
+
+For either deployment, use the Prometheus base URL reachable from MONA. To collect devices registered in MONA, copy the `dynamic-exporters` job from `prometheus/prometheus.yml` into the external Prometheus configuration and set its discovery URL to `http://<mona-host>:30080/api/prometheus/targets`. Prometheus must be able to reach that URL and the device exporters. Keep the `physical_pc="true"` label for MONA's CPU and RAM queries.
 
 ### Usernames and passwords
 
@@ -270,10 +277,10 @@ CORS_ORIGINS=["http://localhost:30081"]
 
 ### Exporters
 
-Comma-separated `jobName:host` pairs for physical PCs.
+Comma-separated `jobName:host[:port]` entries for physical PCs; the port defaults to `9100`.
 
 ```env
-EXPORTERS=pc-office:10.0.0.8,pc-lab:10.0.0.9
+EXPORTERS=pc-office:10.0.0.8,pc-lab:10.0.0.9:9543
 ```
 
 ---

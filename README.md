@@ -32,6 +32,8 @@ MONA is an open-source, self-hosted monitoring and AIOps platform. It collects C
 
 It runs on Kubernetes (kind, Terraform, Helm) or Docker Compose. Backend: FastAPI, Celery, Redis, PostgreSQL. Frontend: React, Tailwind v4, TypeScript. MIT license.
 
+**External Prometheus support.** Connect MONA to your existing Prometheus instance to detect anomalies in device CPU and RAM metrics on either kind or Docker Compose.
+
 ## Quick Start
 ### Terraform:
 1. Ensure [**Docker Desktop**](https://www.docker.com/products/docker-desktop/), [**kind**](https://github.com/kubernetes-sigs/kind), [**helm**](https://helm.sh/) and [**Terraform**](https://developer.hashicorp.com/terraform/install) are installed.
@@ -253,7 +255,7 @@ Main tools: `get_mona_health`, `get_device_metrics`, `get_mona_anomalies`, `trai
 **Prompts:** `diagnose_mona` (full health check), `investigate_anomaly` (SRE workflow with before/after metrics).
 **Resources:** `mona://docs/overview` (architecture), `mona://docs/metrics` (metric schemas, ML parameters, anomaly rules).
 
-**Settings:** the MCP server has no options in `terraform.tfvars`. In Docker Compose it reads the Postgres and Redis settings from `.env`. `LOG_LEVEL` sets the log level. Two internal addresses are already set in `docker-compose.prod.yml` and the Helm chart: `MONA_API_URL` (health check, `get_prometheus_targets`) and `PROMETHEUS_URL`.
+**Settings:** the MCP server shares the deployment's Postgres, Redis and Prometheus settings. `LOG_LEVEL` sets the log level. Compose and Helm set `MONA_API_URL` for API health and target discovery. They also set `PROMETHEUS_URL` to the configured device-metrics Prometheus. See [ConfigurationGuide.md](ConfigurationGuide.md) for external service settings.
 
 </details>
 
