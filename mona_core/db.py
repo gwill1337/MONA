@@ -3,6 +3,7 @@ from typing import Annotated, Literal
 
 import bcrypt
 from sqlalchemy import (
+    JSON,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -84,6 +85,7 @@ class TrainedModel(Base):
 
     id: Mapped[int_pk]
     model_data: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    trained_devices: Mapped[list[str]] = mapped_column(JSON, default=list)
     trained_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )

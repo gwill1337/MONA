@@ -174,8 +174,10 @@ def train_model_task(hours: float, note: str = "", activate: bool = True):
             by_device[row.device].append(row)
 
         blocks: list[np.ndarray] = []
+        trained_devices: list[str] = []
         period_bounds: list[tuple[datetime, datetime]] = []
         excluded_points = 0
+        largest_device_sample = 0
 
         for device_name, device_rows in by_device.items():
             stamps = [row.timestamp for row in device_rows]
@@ -190,18 +192,19 @@ def train_model_task(hours: float, note: str = "", activate: bool = True):
             excluded_points += int(excluded.sum())
 
             features, used = training_blocks(ts, cpu, ram, ~excluded)
-            if len(features):
+            largest_device_sample = max(largest_device_sample, len(features))
+            if len(features) >= MIN_TRAINING_POINTS:
                 blocks.append(features)
+                trained_devices.append(device_name)
                 period_bounds.append((stamps[used[0]], stamps[used[-1]]))
 
         n_points = sum(len(block) for block in blocks)
-        if n_points < MIN_TRAINING_POINTS:
+        if not blocks:
             return {
                 "status": "error",
                 "message": (
-                    f"Not enough clean data for training (found {n_points} points after "
-                    f"excluding {excluded_points} known-anomaly points; "
-                    f"minimum {MIN_TRAINING_POINTS} required)"
+                    f"Not enough clean data for training (found {largest_device_sample} points "
+                    f"at most on a single device; minimum {MIN_TRAINING_POINTS} per device)"
                 ),
             }
 
@@ -209,6 +212,7 @@ def train_model_task(hours: float, note: str = "", activate: bool = True):
 
         record = TrainedModel(
             model_data=dump_model(model, scaler),
+            trained_devices=trained_devices,
             trained_by=model_registry.USER,
             points_count=n_points,
             period_from=min(start for start, _ in period_bounds),
