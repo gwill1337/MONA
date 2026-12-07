@@ -93,7 +93,7 @@ spec:
               value: {{ .Values.postgres.external.url | quote }}
             {{- end }}
             - name: PROMETHEUS_URL
-              value: "http://prometheus-main-metrics.{{ .Release.Namespace }}.svc:9090"
+              value: {{ include "mona.prometheusUrl" . | quote }}
             {{- range $key, $val := .Values.celeryWorker.env }}
             - name: {{ $key }}
               value: {{ $val | quote }}

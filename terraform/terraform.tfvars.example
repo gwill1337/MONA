@@ -20,8 +20,9 @@ admin_password         = ["admin123", "test_123"]
 user_username          = ["user1"]
 user_password          = ["userpass1"]
 
-# Comma-separated jobName:host pairs for physical PCs, e.g. "pc-office:10.0.0.8,pc-lab:10.0.0.9"
-exporters = "pc-home:10.0.0.10,pc-test:10.0.0.8,pc-test2:10.0.1.1"
+# Comma-separated jobName:host:port entries; port defaults to 9100.
+# Example: "pc-home:10.0.0.10,pc-test:10.0.0.8:9543,pc-test2:10.0.1.1"
+exporters = ""
 
 # Password for postgres generates automatically during terraform deploy via terraform
 postgres_user          = "myuser"
@@ -36,7 +37,7 @@ LOG_LEVEL_FASTAPI = ""
 LOG_LEVEL_CELERY_BEAT = ""
 LOG_LEVEL_CELERY_WORKER = ""
 
-# Enable Postgres and Redis. If disabled, MONA uses an external service. 
+# Enable built-in Postgres, Redis and Prometheus. If disabled, MONA uses an external service.
 # For external Postgres (such as Supabase, etc.), an IPv4 address is required.
 # To use an external service, set the flag to false.
 postgres_enabled      = true
@@ -44,3 +45,5 @@ external_postgres_url = ""
 migration_enabled     = true
 redis_enabled         = true
 external_redis_url    = ""
+prometheus_enabled      = true
+external_prometheus_url = ""

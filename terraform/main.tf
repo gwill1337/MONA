@@ -138,6 +138,12 @@ resource "helm_release" "mona_app" {
   values = [
     file("${path.module}/../mona-chart/values.yaml"),
     yamlencode({
+      prometheus = {
+        enabled = var.prometheus_enabled
+        external = {
+          url = var.external_prometheus_url
+        }
+      }
       celeryWorker = {
         env = {
           EXPORTERS = var.exporters
@@ -229,11 +235,6 @@ resource "helm_release" "mona_app" {
     name  = "fastapi.env.SESSION_TTL"
     value = var.session_ttl
   }
-
-  # set {
-  #   name = "celeryWorker.env.EXPORTERS"
-  #   value = replace(var.exporters, ",", "\\\\,")
-  # }
 
   set_sensitive {
     name  = "postgres.auth.password"

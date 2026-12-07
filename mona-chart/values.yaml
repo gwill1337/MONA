@@ -323,6 +323,8 @@ redis:
 
 prometheus:
   enabled: true
+  external:
+    url: ""
   automountServiceAccountToken: false
   podSecurityContext:
     runAsNonRoot: true
@@ -423,11 +425,6 @@ kube-prometheus-stack:
             type: prometheus
             access: proxy
             url: http://mona-kube-prometheus-stack-prometheus.mona.svc:9090
-            isDefault: false
-          - name: Prometheus-PC
-            type: prometheus
-            access: proxy
-            url: http://prometheus-main-metrics.mona.svc:9090
             isDefault: false
           - name: Loki
             type: loki

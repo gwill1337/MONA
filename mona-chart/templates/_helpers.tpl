@@ -70,6 +70,14 @@ postgresql://{{ .Values.postgres.auth.user }}:{{ .Values.postgres.auth.password 
 redis://redis:{{ .Values.redis.service.port }}/0
 {{- end -}}
 
+{{- define "mona.prometheusUrl" -}}
+{{- if .Values.prometheus.enabled -}}
+http://prometheus-main-metrics.{{ .Release.Namespace }}.svc:{{ .Values.prometheus.service.port }}
+{{- else -}}
+{{- required "Set prometheus.external.url when prometheus.enabled is false" .Values.prometheus.external.url -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "mona.prometheusServiceAccount" -}}
 {{- printf "%s-prometheus-metrics" .Release.Name | trunc 63 | trimSuffix "-" -}}
 {{- end -}}

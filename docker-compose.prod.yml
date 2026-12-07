@@ -106,7 +106,7 @@ services:
       DATABASE_URL: ${database_url:-}
       REDIS_URL: ${redis_url:-redis://redis:6379}
       MONA_API_URL: http://api:8000
-      PROMETHEUS_URL: http://prometheus:9090
+      PROMETHEUS_URL: ${prometheus_url:-http://prometheus:9090}
     ports:
       - "30082:8000"
     read_only: true
@@ -145,7 +145,7 @@ services:
       POSTGRES_PORT: ${POSTGRES_PORT:-5432}
       DATABASE_URL: ${database_url:-}
       REDIS_URL: ${redis_url:-redis://redis:6379}
-      PROMETHEUS_URL: http://prometheus:9090
+      PROMETHEUS_URL: ${prometheus_url:-http://prometheus:9090}
       EXPORTERS: ${EXPORTERS:-}
       WINDOW: ${window:-500}
       MIN_POINTS: ${min_points:-30}
