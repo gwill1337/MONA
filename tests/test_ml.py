@@ -70,17 +70,16 @@ class TestDescribeReason:
 # ─── _load_user_model ───────────────────────────────────────────────────────
 class TestLoadUserModel:
     def test_no_model_returns_none(self, db_session):
-        model, scaler = ml._load_user_model(db_session)
-
-        assert model is None
-        assert scaler is None
+        assert ml._load_user_model(db_session) == (None, set())
 
     def test_loads_active_model(
         self, db_session, make_trained_model, trained_model_bytes
     ):
         make_trained_model(model_data=trained_model_bytes)
 
-        model, scaler = ml._load_user_model(db_session)
+        detector, _ = ml._load_user_model(db_session)
+        assert detector is not None
+        model, scaler = detector
 
         assert model is not None
         assert scaler is not None
@@ -92,18 +91,12 @@ class TestLoadUserModel:
     ):
         make_trained_model(model_data=trained_model_bytes, is_active=False)
 
-        model, scaler = ml._load_user_model(db_session)
-
-        assert model is None
-        assert scaler is None
+        assert ml._load_user_model(db_session) == (None, set())
 
     def test_corrupt_model_falls_back_to_none(self, db_session, make_trained_model):
         make_trained_model(model_data=b"definitely not a model")
 
-        model, scaler = ml._load_user_model(db_session)
-
-        assert model is None
-        assert scaler is None
+        assert ml._load_user_model(db_session) == (None, set())
 
 
 # ─── detect_anomalies ───────────────────────────────────────────────────────
@@ -312,13 +305,20 @@ class TestDetectAnomalies:
 
     def test_user_model_mode(self, db_session, make_trained_model, trained_model_bytes):
         _seed(db_session, cpu=50, ram=40)
-        make_trained_model(model_data=trained_model_bytes, points_count=200)
+        record = make_trained_model(model_data=trained_model_bytes, points_count=200)
+        record.trained_devices = ["srv-1"]
+        db_session.commit()
 
         result = ml.detect_anomalies()
 
         assert result["status"] == "ok"
         assert result["mode"] == "user_model"
         assert result["devices_checked"] == 1
+
+        _seed(db_session, device="srv-2", cpu=50, ram=40)
+        result = ml.detect_anomalies()
+        assert result["mode"] == "mixed"
+        assert result["devices_checked"] == 2
 
     def test_corrupt_user_model_falls_back_to_auto_mode(
         self, db_session, make_trained_model, fake_detector

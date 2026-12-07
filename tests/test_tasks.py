@@ -357,8 +357,38 @@ class TestTrainModel:
 
         assert model is not None
         assert model.points_count == 40
+        assert model.trained_devices == ["pc1"]
         assert model.note == "first model"
         assert model.trained_by == "user"
+
+    def test_new_device_stays_in_auto_until_trained_with_enough_points(
+        self, db_session, client, make_device, mock_user_auth
+    ):
+        minimum = tasks.MIN_TRAINING_POINTS
+        make_device("existing")
+        db_session.add_all(self._metric(i, minimum, "existing") for i in range(minimum))
+        db_session.commit()
+        assert tasks.train_model_task(24)["status"] == "success"
+
+        make_device("new")
+        for i in range(minimum + 1):
+            offline = self._metric(i, 2 * minimum + 1, "new")
+            offline.cpu = offline.ram = 0
+            db_session.add(offline)
+        db_session.add_all(self._metric(i, minimum, "new") for i in range(minimum - 1))
+        db_session.commit()
+        assert tasks.train_model_task(24)["status"] == "success"
+        info = client.get("/api/v1/model-info").json()
+        assert info["auto_device_count"] == 1
+        assert info["model"]["points_count"] == minimum
+
+        db_session.add(self._metric(minimum - 1, minimum, "new"))
+        db_session.commit()
+        assert client.get("/api/v1/model-info").json()["auto_device_count"] == 1
+        assert tasks.train_model_task(24)["status"] == "success"
+        info = client.get("/api/v1/model-info").json()
+        assert info["auto_device_count"] == 0
+        assert info["model"]["points_count"] == 2 * minimum
 
     def test_train_activates_by_default(self, db_session):
         db_session.add_all([self._metric(i) for i in range(40)])
