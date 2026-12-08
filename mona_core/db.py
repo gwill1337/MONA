@@ -3,6 +3,8 @@ from typing import Annotated, Literal
 
 import bcrypt
 from sqlalchemy import (
+    JSON,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -31,6 +33,12 @@ class Device(Base):
 
     id: Mapped[int_pk]
     ip: Mapped[str]
+    port: Mapped[int] = mapped_column(
+        CheckConstraint("port >= 1 AND port <= 65535", name="check_device_port_range"),
+        default=9100,
+        server_default="9100",
+        nullable=False,
+    )
     name: Mapped[str] = mapped_column(unique=True)
     is_active: Mapped[bool] = mapped_column(default=True)
 
@@ -77,6 +85,7 @@ class TrainedModel(Base):
 
     id: Mapped[int_pk]
     model_data: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    trained_devices: Mapped[list[str]] = mapped_column(JSON, default=list)
     trained_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )

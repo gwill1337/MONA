@@ -12,7 +12,7 @@ from mona_core.anomaly_core import (
     build_features_segmented,
     fit_detector,
     known_anomaly_mask,
-    load_active_model,
+    load_model,
     offline_mask,
     to_epoch,
     training_blocks,
@@ -20,6 +20,7 @@ from mona_core.anomaly_core import (
 from mona_core.celery_conf import app
 from mona_core.config import settings
 from mona_core.db import Anomaly, Metric, SessionLocal
+from mona_core.model_registry import get_active
 
 logger = logging.getLogger(__name__)
 
@@ -65,10 +66,12 @@ def _describe_reason(
 def _load_user_model(db: Session):
     """Load the active user model, falling back to auto-mode if it cannot be read."""
     try:
-        return load_active_model(db)
+        record = get_active(db)
+        if record is not None:
+            return load_model(record.model_data), set(record.trained_devices)
     except Exception:
         logger.exception("Cannot load the active user model; using auto-mode")
-        return None, None
+    return None, set()
 
 
 @app.task(name="ml.detect_anomalies")
@@ -79,13 +82,8 @@ def detect_anomalies():
             datetime.now(UTC) - timedelta(minutes=DETECTION_LOOKBACK_MINUTES)
         ).timestamp()
 
-        user_model, user_scaler = _load_user_model(db)
-        user_detector = (
-            None
-            if user_model is None or user_scaler is None
-            else (user_model, user_scaler)
-        )
-        mode = "auto" if user_detector is None else "user_model"
+        user_detector, trained_devices = _load_user_model(db)
+        modes = set()
 
         devices = [
             device
@@ -126,10 +124,12 @@ def detect_anomalies():
                 continue
 
             excluded_count = 0
-            if user_detector is not None:
+            if user_detector is not None and device in trained_devices:
+                mode = "user_model"
                 model, scaler = user_detector
                 train_count = 0
             else:
+                mode = "auto"
                 known_times = db.scalars(
                     select(Anomaly.timestamp).where(
                         Anomaly.device == device,
@@ -167,6 +167,7 @@ def detect_anomalies():
                 int(np.count_nonzero(predictions == -1)),
             )
             devices_checked += 1
+            modes.add(mode)
 
             metric_ids = [rows[i].id for i in recent_indices if rows[i].id is not None]
             existing_ids = (
@@ -230,7 +231,7 @@ def detect_anomalies():
 
         return {
             "status": "ok",
-            "mode": mode,
+            "mode": "mixed" if len(modes) > 1 else next(iter(modes), "auto"),
             "devices_checked": devices_checked,
             "anomalies_found": len(new_anomalies),
         }

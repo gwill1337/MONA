@@ -31,6 +31,19 @@ class TestModel:
         resp = client.get("/api/v1/model-info")
         assert resp.json()["status"] == "no_model"
 
+    def test_auto_device_count(self, client, db_session, make_device, make_trained_model, mock_user_auth):
+        record = make_trained_model()
+        record.trained_devices = ["covered"]
+        db_session.commit()
+        make_device("covered")
+        make_device("new")
+        make_device("another")
+        make_device("paused", is_active=False)
+
+        info = client.get("/api/v1/model-info").json()
+        assert info["auto_device_count"] == 2
+        assert info["auto_devices"] == ["another", "new"]
+
     def test_model_info_returns_only_active(self, client, make_trained_model, mock_user_auth):
         make_trained_model(points_count=1, is_active=False, note="old")
         make_trained_model(points_count=2, is_active=True, note="current")

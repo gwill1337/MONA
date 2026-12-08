@@ -17,6 +17,7 @@ import { ConfirmSwitchStatusModal } from "../components/modals/confirmSwitchStat
 export interface Device {
   id: number;
   ip: string;
+  port: number;
   name: string;
   is_active: boolean;
 }

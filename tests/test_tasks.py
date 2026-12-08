@@ -20,12 +20,29 @@ class TestParseExporters:
     def test_parses_pairs(self, monkeypatch):
         monkeypatch.setenv("EXPORTERS", "pc1:10.0.0.1, pc2 : 10.0.0.2")
 
-        assert tasks._parse_exporters() == {"pc1": "10.0.0.1", "pc2": "10.0.0.2"}
+        assert tasks._parse_exporters() == {
+            "pc1": ("10.0.0.1", 9100),
+            "pc2": ("10.0.0.2", 9100),
+        }
+
+    def test_parses_custom_port(self, monkeypatch):
+        monkeypatch.setenv(
+            "EXPORTERS", "pc-test:10.0.1.1:9543,pc-default:10.0.1.2"
+        )
+
+        assert tasks._parse_exporters() == {
+            "pc-test": ("10.0.1.1", 9543),
+            "pc-default": ("10.0.1.2", 9100),
+        }
 
     def test_skips_invalid_entries(self, monkeypatch):
-        monkeypatch.setenv("EXPORTERS", "badvalue,:1.1.1.1,noip:,pc1:10.0.0.1")
+        monkeypatch.setenv(
+            "EXPORTERS",
+            "badvalue,:1.1.1.1,noip:,pc1:10.0.0.1,pc2:10.0.0.2:nope,"
+            "pc3:10.0.0.3:0,pc4:10.0.0.4:65536",
+        )
 
-        assert tasks._parse_exporters() == {"pc1": "10.0.0.1"}
+        assert tasks._parse_exporters() == {"pc1": ("10.0.0.1", 9100)}
 
     def test_empty_env(self, monkeypatch):
         monkeypatch.delenv("EXPORTERS", raising=False)
@@ -98,7 +115,25 @@ class TestCollectAndSave:
 
         assert device.name == "pc1"
         assert device.ip == "10.0.0.1"
+        assert device.port == 9100
         assert device.is_active is True
+
+    def test_collect_saves_custom_exporter_port(
+        self,
+        monkeypatch,
+        db_session,
+        patch_prometheus_client,
+    ):
+        monkeypatch.setenv("EXPORTERS", "pc-test:10.0.1.1:9543")
+        patch_prometheus_client(cpu={"pc-test": 25.0}, ram={"pc-test": 25.0})
+
+        tasks.collect_and_save()
+
+        device = db_session.query(Device).first()
+
+        assert device.name == "pc-test"
+        assert device.ip == "10.0.1.1"
+        assert device.port == 9543
 
     def test_collect_updates_ip(
         self,
@@ -117,6 +152,24 @@ class TestCollectAndSave:
         device = db_session.query(Device).first()
 
         assert device.ip == "2.2.2.2"
+
+    def test_collect_updates_port(
+        self,
+        monkeypatch,
+        db_session,
+        patch_prometheus_client,
+    ):
+        db_session.add(Device(name="pc1", ip="10.0.0.1", is_active=True))
+        db_session.commit()
+
+        monkeypatch.setenv("EXPORTERS", "pc1:10.0.0.1:9543")
+        patch_prometheus_client(cpu={"pc1": 10}, ram={"pc1": 10})
+
+        tasks.collect_and_save()
+
+        device = db_session.query(Device).first()
+
+        assert device.port == 9543
 
     def test_collect_skips_invalid_exporter(
         self,
@@ -304,8 +357,38 @@ class TestTrainModel:
 
         assert model is not None
         assert model.points_count == 40
+        assert model.trained_devices == ["pc1"]
         assert model.note == "first model"
         assert model.trained_by == "user"
+
+    def test_new_device_stays_in_auto_until_trained_with_enough_points(
+        self, db_session, client, make_device, mock_user_auth
+    ):
+        minimum = tasks.MIN_TRAINING_POINTS
+        make_device("existing")
+        db_session.add_all(self._metric(i, minimum, "existing") for i in range(minimum))
+        db_session.commit()
+        assert tasks.train_model_task(24)["status"] == "success"
+
+        make_device("new")
+        for i in range(minimum + 1):
+            offline = self._metric(i, 2 * minimum + 1, "new")
+            offline.cpu = offline.ram = 0
+            db_session.add(offline)
+        db_session.add_all(self._metric(i, minimum, "new") for i in range(minimum - 1))
+        db_session.commit()
+        assert tasks.train_model_task(24)["status"] == "success"
+        info = client.get("/api/v1/model-info").json()
+        assert info["auto_device_count"] == 1
+        assert info["model"]["points_count"] == minimum
+
+        db_session.add(self._metric(minimum - 1, minimum, "new"))
+        db_session.commit()
+        assert client.get("/api/v1/model-info").json()["auto_device_count"] == 1
+        assert tasks.train_model_task(24)["status"] == "success"
+        info = client.get("/api/v1/model-info").json()
+        assert info["auto_device_count"] == 0
+        assert info["model"]["points_count"] == 2 * minimum
 
     def test_train_activates_by_default(self, db_session):
         db_session.add_all([self._metric(i) for i in range(40)])

@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from mona_core import model_registry as registry
 from mona_core.config import celery_client
-from mona_core.db import Anomaly, TrainedModel
+from mona_core.db import Anomaly, Device, TrainedModel
 from mona_core.schemas import (
     AnomalyOut,
     AnomalySchema,
@@ -69,7 +69,18 @@ def model_info(db: Session = Depends(get_db)) -> ModelInfoOut:
             status="no_model",
             message="No active model. Using auto-mode.",
         )
-    return ModelInfoOk(status="ok", model=ModelInfo.model_validate(record))
+    stmt = (
+        select(Device.name)
+        .where(Device.is_active.is_(True), Device.name.not_in(record.trained_devices))
+        .order_by(Device.name)
+    )
+    auto_devices = list(db.scalars(stmt))
+    return ModelInfoOk(
+        status="ok",
+        model=ModelInfo.model_validate(record),
+        auto_device_count=len(auto_devices),
+        auto_devices=auto_devices,
+    )
 
 
 @user_router.get("/models", response_model=ModelListOut)

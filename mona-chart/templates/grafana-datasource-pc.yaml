@@ -1,0 +1,19 @@
+{{- $grafana := (index .Values "kube-prometheus-stack").grafana }}
+{{- if and .Values.monitoring.enabled $grafana.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-grafana-datasource-pc
+  namespace: {{ .Release.Namespace }}
+  labels:
+    grafana_datasource: "1"
+data:
+  prometheus-pc.yaml: |
+    apiVersion: 1
+    datasources:
+      - name: Prometheus-PC
+        type: prometheus
+        access: proxy
+        url: {{ include "mona.prometheusUrl" . | quote }}
+        isDefault: false
+{{- end }}

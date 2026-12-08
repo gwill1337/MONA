@@ -53,7 +53,7 @@ export interface ModelListResponse {
 
 // The response wrapper returned by the API endpoint
 export type ModelInfoResponse =
-    | { status: "ok"; model: ModelInfo }
+    | { status: "ok"; model: ModelInfo; auto_device_count: number; auto_devices: string[] }
     | { status: "no_model"; message: string };
 
 export type CeleryState = "PENDING" | "STARTED" | "SUCCESS" | "FAILURE" | "RETRY" | "REVOKED" | string;

@@ -132,7 +132,7 @@ services:
       POSTGRES_PORT: ${POSTGRES_PORT:-5432}
       REDIS_URL: redis://redis:6379
       PROMETHEUS_URL: http://prometheus:9090
-      # Comma-separated jobName:host pairs for physical PCs, e.g. "pc-test:10.0.0.8"
+      # Comma-separated jobName:host[:port] entries; port defaults to 9100, e.g. pc-test:10.0.1.1:9543.
       # Leave empty and manage devices via the Admin panel instead, if you prefer.
       EXPORTERS: ${EXPORTERS:-}
     volumes:

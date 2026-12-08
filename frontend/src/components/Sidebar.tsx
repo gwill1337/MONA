@@ -1,59 +1,60 @@
-import { Activity, BookOpenText, LayoutDashboard, Shield, Terminal, Users } from "lucide-react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useState } from "react";
+import { Activity, BookOpenText, LayoutDashboard, Menu, Shield, Terminal, Users } from "lucide-react";
+import { Link, NavLink } from "react-router-dom";
 
 const navItems = [
     { label: "Admin panel", path: "/", icon: Shield },
-    // { label: "Devices", path: "/devices", onClick: () => setAddDeviceShowModal(true) },
     { label: "Dashboard", path: "/dashboard", icon: LayoutDashboard },
     { label: "Userboard", path: "/userboard", icon: Users },
     { label: "MCP Server", path: "/mcp", icon: Terminal },
     { label: "Documentation", path: "/docs", icon: BookOpenText },
-
 ];
 
 export function Sidebar() {
-    const location = useLocation();
-    const navigate = useNavigate();
+    const [menuOpen, setMenuOpen] = useState(false);
+    const closeMenu = () => setMenuOpen(false);
 
     return (
-        <div>
-            <aside className="relative md:sticky md:top-0 w-full md:w-72 border-b md:border-b-0 md:border-r border-white/10 bg-[#0F0E0E] py-6 px-3 flex flex-col justify-start gap-8 z-10 shrink-0 h-auto md:h-screen md:overflow-y-auto">
-                <div className="space-y-6 px-2">
-                    <span
-                        className="inline-flex items-center gap-2 cursor-pointer w-fit hover:opacity-90 transition-opacity"
-                        onClick={() => navigate("/")}>
-
-                        <Activity size={30} />
-                        <h1 className="font-bold text-xl font-syne transition duration-300 hover:translate-y-1">
-                            MONA
-                        </h1>
-                    </span>
-                </div>
-                <nav className="flex flex-col gap-2">
-                    {navItems.map((item, index) => {
-                        const isActive = location.pathname === item.path;
-                        const IconComponent = item.icon;
-
-                        return (
-                            <button
-                                key={index}
-                                onClick={() => {
-                                    navigate(item.path);
-                                }}
-                                className={`flex items-center gap-2 px-3 py-2 rounded-sm font-semibold text-lg transition-colors cursor-pointer w-full text-left ${isActive
-                                    ? " bg-gray-400/10 text-white"
-                                    : "text-gray-400 hover:bg-gray-400/10"
-                                    }`}
-                            >
-                                <IconComponent size={18} className={isActive ? "text-white" : "text-gray-400"} />
-                                {item.label}
-                            </button>
-                        );
-                    })}
-                </nav>
-            </aside>
-        </div>
+        <aside className="z-10 flex max-h-dvh w-full shrink-0 flex-col border-b border-white/10 bg-[#0F0E0E] md:w-72 md:gap-8 md:border-r md:border-b-0 md:px-3 md:py-6">
+            <div className="flex min-h-16 shrink-0 items-center justify-between bg-neutral-950 px-5 md:min-h-0 md:bg-transparent md:px-2">
+                <Link to="/" onClick={closeMenu} className="inline-flex items-center gap-2 hover:opacity-90">
+                    <Activity size={30} />
+                    <span className="font-syne text-xl font-bold">MONA</span>
+                </Link>
+                <button
+                    type="button"
+                    aria-label={menuOpen ? "Close navigation" : "Open navigation"}
+                    aria-expanded={menuOpen}
+                    aria-controls="main-navigation"
+                    onClick={() => setMenuOpen(open => !open)}
+                    className="grid size-11 place-items-center rounded-sm text-gray-300 hover:bg-white/10 md:hidden"
+                >
+                    <Menu size={20} />
+                </button>
+            </div>
+            <nav
+                id="main-navigation"
+                aria-label="Main navigation"
+                className={`${menuOpen ? "flex" : "hidden"} flex-col gap-2 overflow-y-auto px-3 pb-3 md:flex md:p-0`}
+            >
+                {navItems.map(({ label, path, icon: Icon }) => (
+                    <NavLink
+                        key={path}
+                        to={path}
+                        end
+                        onClick={closeMenu}
+                        className={({ isActive }) =>
+                            `flex min-h-11 shrink-0 items-center gap-2 rounded-sm px-3 py-2 font-semibold md:text-lg ${isActive
+                                ? "bg-gray-400/10 text-white"
+                                : "text-gray-400 hover:bg-gray-400/10"
+                            }`
+                        }
+                    >
+                        <Icon size={18} />
+                        {label}
+                    </NavLink>
+                ))}
+            </nav>
+        </aside>
     );
 }
-
-// "flex items-center gap-2 px-4 py-2.5 rounded-sm hover:bg-gray-700 text-white/80 font-semibold text-sm transition-colors cursor-pointer w-full"

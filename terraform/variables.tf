@@ -57,11 +57,13 @@ variable "LOG_LEVEL_CELERY_WORKER" {
 }
 
 variable "postgres_enabled" {
-  type = bool
+  type    = bool
+  default = true
 }
 
 variable "external_postgres_url" {
-  type = string
+  type    = string
+  default = ""
 }
 
 variable "migration_enabled" {
@@ -69,11 +71,23 @@ variable "migration_enabled" {
 }
 
 variable "redis_enabled" {
-  type = bool
+  type    = bool
+  default = true
 }
 
 variable "external_redis_url" {
-  type = string
+  type    = string
+  default = ""
+}
+
+variable "prometheus_enabled" {
+  type    = bool
+  default = true
+}
+
+variable "external_prometheus_url" {
+  type    = string
+  default = ""
 }
 
 variable "window" {

@@ -28,6 +28,7 @@ class UserGetOut(BaseModel):
 class DeviceOut(BaseModel):
     id: int
     ip: str
+    port: int
     name: str
     is_active: bool = True
 
@@ -93,6 +94,8 @@ class ModelListOut(BaseModel):
 
 
 class ModelInfoOk(BaseModel):
+    auto_devices: list[str]
+    auto_device_count: int
     status: Literal["ok"]
     model: ModelInfo
 

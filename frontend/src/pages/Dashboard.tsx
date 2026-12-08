@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from "react";
+import { useLocation, useSearchParams } from "react-router-dom";
 import { apiFetch } from "../api";
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid,
@@ -9,7 +10,7 @@ import {
   Clock, Cpu, MemoryStick, RefreshCw,
   Server,
 } from "lucide-react";
-import { formatTime, getDeviceColor, getUrlDevices, setUrlDevices, toBucket, parseTs } from "../helpers/helpers";
+import { formatTime, getDeviceColor, toBucket, parseTs } from "../helpers/helpers";
 import type { DashboardData, MetricPoint } from "../types/Types";
 import type { Device } from "./DeviceAdmin";
 import { DeviceSelector } from "../components/deviceSelector";
@@ -31,14 +32,23 @@ const fmtTick = (ts: number, hours: number) => {
 // ─── Main Dashboard ───────────────────────────────────────────────────────────
 export default function Dashboard() {
   const [devices, setDevices] = useState<Device[]>([]);
-  const [selectedDevices, setSelectedDevices] = useState<string[]>([]);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
+  const headerRef = useRef<HTMLElement>(null);
+  const deviceFilter = searchParams.get("device");
+  const requestedDevices = deviceFilter?.split(",").map(name => name.trim()).filter(Boolean) ?? [];
+  const validDevices = requestedDevices.filter(name => devices.some(device => device.name === name));
+  const selectedDevices = deviceFilter === "" || validDevices.length > 0
+    ? validDevices
+    : devices.map(device => device.name);
   const [hours, setHours] = useState(1);
   const [customRange, setCustomRange] = useState<{ start: string; end: string } | null>(null);
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [lastFetched, setLastFetched] = useState<Date | null>(null);
-  // Track whether initial URL read happened
-  const initializedRef = useRef(false);
+  useEffect(() => {
+    if (location.state?.showDashboard) headerRef.current?.scrollIntoView({ block: "start" });
+  }, [location]);
 
   // Stable color map — order determined by devices array from /devices
   const deviceColorMap: Record<string, string> = {};
@@ -47,45 +57,20 @@ export default function Dashboard() {
 
   // ─── Selected devices → URL sync ─────────────────────────────────────────
   const handleSetSelected = useCallback((next: string[]) => {
-    setSelectedDevices(next);
+    const params = new URLSearchParams(searchParams);
     if (next.length === devices.length && devices.length > 0) {
-      setUrlDevices([]);
-    } else if (next.length === 0) {
-      const url = new URL(window.location.href);
-      url.searchParams.set("device", "");
-      window.history.replaceState({}, "", url.toString());
+      params.delete("device");
     } else {
-      setUrlDevices(next);
+      params.set("device", next.join(","));
     }
-  }, [devices]);
+    setSearchParams(params, { replace: true });
+  }, [devices, searchParams, setSearchParams]);
 
   // ─── Fetch devices list ───────────────────────────────────────────────────
   const fetchDevices = useCallback(async () => {
     try {
       const list: Device[] = await apiFetch("/devices");
       setDevices(list);
-
-      if (!initializedRef.current) {
-        initializedRef.current = true;
-        const fromUrl = getUrlDevices();
-        const valid = fromUrl.filter((n) => list.some((d) => d.name === n));
-        const hasParam = window.location.search.includes("device=");
-        if (hasParam && fromUrl.length === 0) {
-          setSelectedDevices([]);
-        } else if (valid.length > 0) {
-          setSelectedDevices(valid);
-          setUrlDevices(valid);
-        } else {
-          const all = list.map((d) => d.name);
-          setSelectedDevices(all);
-          setUrlDevices([]);
-        }
-      } else {
-        setSelectedDevices((prev) => {
-          const kept = prev.filter((n) => list.some((d) => d.name === n));
-          return kept.length > 0 ? kept : list.map((d) => d.name);
-        });
-      }
     } catch { }
   }, []);
 
@@ -111,7 +96,7 @@ export default function Dashboard() {
     setLoading(false);
   }, [fetchDashboard]);
 
-  useEffect(() => { fetchDevices(); }, [fetchDevices]);
+  useEffect(() => { fetchDevices(); }, [fetchDevices, deviceFilter]);
 
   useEffect(() => {
     setLoading(true);
@@ -196,7 +181,7 @@ export default function Dashboard() {
       <main className="flex-1 px-6 py-8 w-full">
         <div className="max-w-7xl mx-auto mt-5">
           {/* ── Top bar ── */}
-          <header className="flex flex-wrap items-center gap-3 mb-8">
+          <header ref={headerRef} className="flex flex-wrap items-center gap-3 mb-8">
 
             <div className="flex items-center gap-2 mr-2">
               <Activity size={17} color="white" />

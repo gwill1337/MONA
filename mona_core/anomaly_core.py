@@ -136,8 +136,9 @@ def training_blocks(
 
     blocks: list[np.ndarray] = []
     used: list[np.ndarray] = []
-    for start, end in segment_bounds(kept_ts, offline_mask(kept_cpu, kept_ram)):
-        if end - start >= MIN_BLOCK_POINTS:
+    offline = offline_mask(kept_cpu, kept_ram)
+    for start, end in segment_bounds(kept_ts, offline):
+        if not offline[start] and end - start >= MIN_BLOCK_POINTS:
             blocks.append(build_features(kept_cpu[start:end], kept_ram[start:end]))
             used.append(indices[start:end])
 

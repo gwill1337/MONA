@@ -93,7 +93,7 @@ spec:
             - name: MONA_API_URL
               value: "http://fastapi.{{ .Release.Namespace }}.svc:{{ .Values.fastapi.service.port }}"
             - name: PROMETHEUS_URL
-              value: "http://prometheus-main-metrics.{{ .Release.Namespace }}.svc:{{ .Values.prometheus.service.port }}"
+              value: {{ include "mona.prometheusUrl" . | quote }}
           resources:
             {{- toYaml .Values.mcp.resources | nindent 12 }}
       volumes:

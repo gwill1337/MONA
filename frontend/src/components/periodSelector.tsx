@@ -30,7 +30,7 @@ export function PeriodSelector({ value, customRange, onChange }: PeriodSelectorP
   };
 
   return (
-    <div className="flex flex-wrap items-center">
+    <div className="flex flex-wrap items-center gap-2">
       <div className="inline-flex items-center gap-1 p-1 bg-gray-400/15 rounded-xl border border-slate-700/40">
         {PERIODS.map((p) => (
           <button
@@ -45,7 +45,7 @@ export function PeriodSelector({ value, customRange, onChange }: PeriodSelectorP
           onClick={() => setShowCustom(!showCustom)}
           className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${showCustom || value === -1 ? "bg-slate-700 text-white" : "text-slate-500 hover:text-slate-300"}`}
         >
-          Custom
+          From/To
         </button>
 
         {showCustom && (
@@ -73,6 +73,9 @@ export function PeriodSelector({ value, customRange, onChange }: PeriodSelectorP
         )}
 
       </div>
+      <span className="text-xs text-slate-400">
+        Time zone: {Intl.DateTimeFormat().resolvedOptions().timeZone}
+      </span>
     </div>
   );
 }
