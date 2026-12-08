@@ -10,7 +10,7 @@ COPY frontend .
 RUN npm run build
 
 
-FROM nginxinc/nginx-unprivileged:stable-alpine
+FROM ghcr.io/nginx/nginx-unprivileged:1.30.8-alpine3.24
 
 USER root
 
