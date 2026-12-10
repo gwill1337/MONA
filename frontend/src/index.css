@@ -9,3 +9,11 @@
   scrollbar-width: thin;
   color-scheme: dark;
 }
+.anomaly-scroll {
+  color-scheme: dark;
+  scrollbar-color: #52637b #101723;
+  scrollbar-gutter: stable;
+}
+.anomaly-scroll:hover {
+  scrollbar-color: #708199 #101723;
+}
