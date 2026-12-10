@@ -4,3 +4,8 @@
   --font-sans: 'Geist', sans-serif;
   --font-syne: 'Syne', sans-serif;
 }
+.device-scroll {
+  scrollbar-color: #334155 #080d16;
+  scrollbar-width: thin;
+  color-scheme: dark;
+}

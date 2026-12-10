@@ -9,7 +9,9 @@ export function DeviceSelector({ devices, selected, onChange, deviceColorMap }: 
   deviceColorMap: Record<string, string>;
 }) {
   const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
   const ref = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const h = (e: MouseEvent) => {
@@ -21,14 +23,15 @@ export function DeviceSelector({ devices, selected, onChange, deviceColorMap }: 
 
   const toggle = (name: string) => {
     if (selected.includes(name)) {
-      // if (selected.length === 1) return;
       onChange(selected.filter((d) => d !== name));
     } else {
       onChange([...selected, name]);
     }
   };
 
-  const allSelected = devices.length > 0 && devices.every((d) => selected.includes(d.name));
+  const selection = new Set(selected);
+  const allSelected = devices.length > 0 && devices.every(d => selection.has(d.name));
+  const visible = devices.filter(d => d.name.toLowerCase().includes(search.trim().toLowerCase()));
 
   const label = allSelected
     ? "All devices"
@@ -37,8 +40,11 @@ export function DeviceSelector({ devices, selected, onChange, deviceColorMap }: 
     : `${selected.length} devices`;
 
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className="relative" onKeyDown={e => {
+      if (open && e.key === "Escape") { setOpen(false); trigger.current?.focus(); }
+    }}>
       <button
+        ref={trigger} aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
         className="flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-700/60 bg-gray-400/15 text-sm text-slate-200 hover:border-slate-600 transition-all"
       >
@@ -48,8 +54,10 @@ export function DeviceSelector({ devices, selected, onChange, deviceColorMap }: 
       </button>
 
       {open && (
-        <div className="absolute top-full left-0 mt-2 z-50 w-64 rounded-2xl border border-slate-700/60 bg-gray-950 shadow-2xl shadow-black/70 overflow-hidden">
-          <div className="p-2">
+        <div className="absolute top-full left-0 mt-2 z-50 w-64 max-w-[80vw] max-h-[50dvh] flex flex-col rounded-2xl border border-slate-700/60 bg-gray-950 shadow-2xl shadow-black/70 overflow-hidden p-2">
+          <div className="shrink-0">
+            <input type="search" aria-label="Search devices" placeholder="Search devices" value={search}
+              onChange={e => setSearch(e.target.value)} className="w-full rounded-lg bg-slate-900 px-3 py-2 text-sm mb-2 outline-0" />
             {/* All toggle */}
             <button
               onClick={() =>
@@ -65,12 +73,16 @@ export function DeviceSelector({ devices, selected, onChange, deviceColorMap }: 
               <span>All devices</span>
             </button>
             <div className="h-px bg-slate-800 mb-1" />
-            {devices.map((device) => {
-              const checked = selected.includes(device.name);
+          </div>
+          <div className="device-scroll overflow-y-auto overscroll-contain min-h-0">
+            {!visible.length && <p className="p-2 text-sm text-slate-400">No matching devices</p>}
+            {visible.map((device) => {
+              const checked = selection.has(device.name);
               const color = deviceColorMap[device.name];
               return (
                 <button
                   key={device.id}
+                  aria-pressed={checked}
                   onClick={() => toggle(device.name)}
                   className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm hover:bg-slate-800 transition-all"
                 >
