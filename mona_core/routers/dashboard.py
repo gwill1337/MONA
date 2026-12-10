@@ -1,6 +1,10 @@
 from datetime import UTC, datetime, timedelta
+from itertools import groupby
+from math import ceil, floor
+from typing import Any, TypedDict
 
 from fastapi import Depends, Query
+from pydantic import AwareDatetime, BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -10,6 +14,180 @@ from mona_core.security import (
     get_db,
     user_router,
 )
+
+
+class LatestDeviceMetric(TypedDict):
+    timestamp: datetime
+    device: str
+    cpu: float
+    ram: float
+    peak: float
+
+
+class DashboardSelection(BaseModel):
+    devices: list[str]
+    hours: int = 1
+    start: AwareDatetime | None = None
+    end: AwareDatetime | None = None
+
+
+class AnomalyIntervalSelection(BaseModel):
+    devices: list[str]
+    start: AwareDatetime
+    end: AwareDatetime
+
+
+@user_router.post("/dashboard/anomaly-log")
+def dashboard_anomaly_log(
+    selection: AnomalyIntervalSelection, db: Session = Depends(get_db)
+):
+    rows = db.execute(
+        select(Anomaly, func.count().over())
+        .where(
+            Anomaly.device.in_(set(selection.devices)),
+            Anomaly.timestamp >= selection.start,
+            Anomaly.timestamp <= selection.end,
+        )
+        .order_by(Anomaly.timestamp.desc(), Anomaly.id.desc())
+        .limit(100)
+    ).all()
+    return {
+        "total": rows[0][1] if rows else 0,
+        "items": [DashboardAnomaly.model_validate(event) for event, _ in rows],
+    }
+
+
+def _percentile(sorted_values, fraction):
+    position = (len(sorted_values) - 1) * fraction
+    low = sorted_values[floor(position)]
+    return low + (sorted_values[ceil(position)] - low) * (position % 1)
+
+
+def _bucket_seconds(hours: float) -> int:
+    if hours >= 168:
+        return 3600
+    if hours > 12:
+        return 600
+    return 60
+
+
+@user_router.post("/dashboard/view")
+def dashboard_view(selection: DashboardSelection, db: Session = Depends(get_db)):
+    names = set(selection.devices)
+    until = selection.end or datetime.now(UTC)
+    since = selection.start
+    if since is None and selection.hours > 0:
+        since = until - timedelta(hours=selection.hours)
+    duration = (until - since).total_seconds() if since else 720 * 3600
+    step = _bucket_seconds(duration / 3600)
+    bucket = func.floor(func.extract("epoch", Metric.timestamp) / step) * step
+    columns = [Metric.device, bucket.label("bucket"), Metric.cpu, Metric.ram]
+    overview = len(names) > 5
+    if overview:
+        for field in ("cpu", "ram"):
+            columns.append(
+                func.first_value(Metric.timestamp)
+                .over(
+                    partition_by=(bucket, Metric.device),
+                    order_by=(getattr(Metric, field).desc(), Metric.timestamp),
+                )
+                .label(field + "_time")
+            )
+    samples = select(*columns).where(
+        Metric.device.in_(names), Metric.timestamp <= until
+    )
+    events = select(Anomaly).where(
+        Anomaly.device.in_(names), Anomaly.timestamp <= until
+    )
+    if since:
+        samples = samples.where(Metric.timestamp >= since)
+        events = events.where(Anomaly.timestamp >= since)
+    src = samples.subquery().c
+    aggregates = [src.bucket, src.device]
+    for field in ("cpu", "ram"):
+        aggregates.extend(
+            [
+                func.avg(src[field]).label(field),
+                func.max(src[field]).label(field + "_peak"),
+            ]
+        )
+        if overview:
+            aggregates.append(func.min(src[field + "_time"]).label(field + "_time"))
+    grouped = (
+        select(*aggregates)
+        .group_by(src.bucket, src.device)
+        .order_by(src.bucket, src.device)
+    )
+    metrics, fleet = [], []
+    latest: dict[str, LatestDeviceMetric] = {}
+    chart_end = None
+    for epoch, group in groupby(
+        db.execute(grouped.execution_options(yield_per=1000)), lambda r: r.bucket
+    ):
+        rows = list(group)
+        timestamp = datetime.fromtimestamp(float(epoch), UTC)
+        chart_end = min(int(float(epoch) + step) * 1000, int(until.timestamp() * 1000))
+        for r in rows:
+            old = latest.get(r.device)
+            latest[r.device] = LatestDeviceMetric(
+                timestamp=timestamp,
+                device=r.device,
+                cpu=r.cpu,
+                ram=r.ram,
+                peak=max(r.cpu_peak, old["peak"]) if old else r.cpu_peak,
+            )
+            if not overview:
+                metrics.append(
+                    dict(timestamp=timestamp, device=r.device, cpu=r.cpu, ram=r.ram)
+                )
+        if overview:
+            point: dict[str, Any] = dict(timestamp=timestamp, count=len(rows))
+            for field in ("cpu", "ram"):
+                values = sorted(getattr(r, field) for r in rows)
+                winner = max(rows, key=lambda r: getattr(r, field + "_peak"))
+                point[field] = dict(
+                    band=[_percentile(values, 0.1), _percentile(values, 0.9)],
+                    median=_percentile(values, 0.5),
+                    peak=getattr(winner, field + "_peak"),
+                    device=winner.device,
+                    time=getattr(winner, field + "_time"),
+                )
+            fleet.append(point)
+    event_bucket = func.floor(func.extract("epoch", Anomaly.timestamp) / step) * step
+    grouped_events = (
+        events.with_only_columns(event_bucket, Anomaly.device, func.count())
+        .group_by(event_bucket, Anomaly.device)
+        .order_by(event_bucket)
+    )
+    counts: dict[str, int] = {}
+    anomaly_intervals = []
+    for epoch, group in groupby(db.execute(grouped_events), lambda row: row[0]):
+        samples_count = devices_count = 0
+        for _, name, count in group:
+            counts[name] = counts.get(name, 0) + count
+            samples_count += count
+            devices_count += 1
+        start_ms = int(epoch) * 1000
+        anomaly_intervals.append(
+            dict(
+                start=start_ms,
+                end=min(start_ms + step * 1000, int(until.timestamp() * 1000)),
+                samples=samples_count,
+                devices=devices_count,
+            )
+        )
+    anomalies = db.scalars(
+        events.order_by(Anomaly.timestamp.desc(), Anomaly.id.desc()).limit(100)
+    )
+    return dict(
+        metrics=metrics,
+        overview=fleet,
+        latest=list(latest.values()),
+        counts=counts,
+        chart_end=chart_end,
+        anomaly_intervals=anomaly_intervals,
+        anomalies=[DashboardAnomaly.model_validate(a) for a in anomalies],
+    )
 
 
 @user_router.get("/dashboard", response_model=DashboardOut)
@@ -37,12 +215,7 @@ def get_dashboard_data(
         since = now - timedelta(hours=delta_hours) if hours and hours > 0 else None
         until = now
 
-    if delta_hours >= 168:
-        bucket_seconds = 3600
-    elif delta_hours > 12:
-        bucket_seconds = 600
-    else:
-        bucket_seconds = 60
+    bucket_seconds = _bucket_seconds(delta_hours)
 
     epoch_bucket = (
         func.floor(func.extract("epoch", Metric.timestamp) / bucket_seconds)

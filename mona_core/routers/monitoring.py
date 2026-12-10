@@ -1,8 +1,8 @@
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from prometheus_client.core import REGISTRY, GaugeMetricFamily
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 from sqlalchemy.orm import Session
 
 from mona_core.db import Anomaly, Device, Metric, SessionLocal
@@ -77,19 +77,35 @@ def get_metrics(
     device: str | None = None,
     hours: int = Query(default=1, le=24 * 7),
     before: datetime | None = None,
-    limit: int = Query(default=500, le=5000),
+    before_id: int | None = Query(default=None, gt=0),
+    start: datetime | None = None,
+    limit: int = Query(default=500, ge=1, le=5000),
     db: Session = Depends(get_db),
 ) -> MetricsOut:
-    since = datetime.now(UTC) - timedelta(hours=hours)
-    stmt = select(Metric).where(Metric.timestamp >= since)
+    since = start if start is not None else datetime.now(UTC) - timedelta(hours=hours)
+    flagged = select(Anomaly.id).where(Anomaly.metric_id == Metric.id).exists()
+    stmt = select(
+        Metric.id,
+        Metric.device,
+        Metric.timestamp,
+        Metric.cpu,
+        Metric.ram,
+        flagged.label("is_anomaly"),
+    ).where(Metric.timestamp >= since)
     if device:
         stmt = stmt.where(Metric.device == device)
-    if before:
+    if before_id is not None:
+        if before is None:
+            raise HTTPException(422, "before_id requires before")
+        stmt = stmt.where(tuple_(Metric.timestamp, Metric.id) < (before, before_id))
+    elif before:
         stmt = stmt.where(Metric.timestamp < before)
-    stmt = stmt.order_by(Metric.timestamp.desc()).limit(limit)
-    rows = db.execute(stmt).scalars().all()
+    stmt = stmt.order_by(Metric.timestamp.desc(), Metric.id.desc()).limit(limit + 1)
+    rows = db.execute(stmt).all()
 
-    next_cursor = rows[-1].timestamp if len(rows) == limit else None
+    cursor = rows[limit - 1] if len(rows) > limit else None
     return MetricsOut(
-        items=[MetricSchema.model_validate(m) for m in rows], next_cursor=next_cursor
+        items=[MetricSchema.model_validate(m) for m in rows[:limit]],
+        next_cursor=cursor.timestamp if cursor else None,
+        next_cursor_id=cursor.id if cursor else None,
     )

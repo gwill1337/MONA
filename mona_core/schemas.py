@@ -136,6 +136,7 @@ class MessageResponse(BaseModel):
 
 class MetricSchema(BaseModel):
     id: int_pk
+    is_anomaly: bool
     cpu: float
     ram: float
     device: str
@@ -147,6 +148,7 @@ class MetricSchema(BaseModel):
 class MetricsOut(BaseModel):
     items: list[MetricSchema]
     next_cursor: Optional[datetime]
+    next_cursor_id: int | None = None
 
 
 class TaskStatusOut(BaseModel):
