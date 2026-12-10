@@ -17,7 +17,6 @@ ANOMALY_EXCLUSION_AFTER_MINUTES = 5
 HIGH_USAGE_EPISODE_THRESHOLD = 80.0
 MAX_TRAINING_GAP_SECONDS = 90
 MIN_BLOCK_POINTS = 5
-OFFLINE_SAMPLE_LIMIT = 0.1
 DELTA_LAG = 5
 FEATURE_COUNT = 6
 TRUSTED_TYPE_PREFIXES = ("sklearn.", "numpy.")
@@ -54,17 +53,26 @@ def build_features(cpu: np.ndarray, ram: np.ndarray) -> np.ndarray:
     return np.column_stack((cpu, ram, cpu_d1, ram_d1, cpu_d5, ram_d5))
 
 
-def offline_mask(cpu: np.ndarray, ram: np.ndarray) -> np.ndarray:
-    """Rows where both metrics are zero (offline device or missing series)."""
-    return (cpu <= OFFLINE_SAMPLE_LIMIT) & (ram <= OFFLINE_SAMPLE_LIMIT)
-
-
-def segment_bounds(ts: np.ndarray, offline: np.ndarray) -> list[tuple[int, int]]:
-    """Split into [start, end) ranges at time gaps and offline/online switches."""
+def segment_bounds(
+    ts: np.ndarray, split_mask: np.ndarray | None = None
+) -> list[tuple[int, int]]:
+    """Split into [start, end) ranges at time gaps and mask-state switches."""
     if len(ts) == 0:
         return []
-    gaps = np.diff(ts) > MAX_TRAINING_GAP_SECONDS
-    switches = offline[1:] != offline[:-1]
+    intervals = np.diff(ts)
+    positive = intervals[intervals > 0]
+    # Adapt to faster collection while keeping the historical upper bound.
+    gap_limit = (
+        min(MAX_TRAINING_GAP_SECONDS, 1.5 * np.median(positive))
+        if positive.size
+        else MAX_TRAINING_GAP_SECONDS
+    )
+    gaps = intervals > gap_limit
+    switches = (
+        split_mask[1:] != split_mask[:-1]
+        if split_mask is not None
+        else np.zeros(len(ts) - 1, dtype=bool)
+    )
     breaks = np.flatnonzero(gaps | switches) + 1
     starts = np.concatenate(([0], breaks))
     ends = np.concatenate((breaks, [len(ts)]))
@@ -76,9 +84,9 @@ def build_features_segmented(
     cpu: np.ndarray,
     ram: np.ndarray,
 ) -> np.ndarray:
-    """Build features for every row without deltas crossing gaps or offline periods."""
+    """Build features for every row without deltas crossing time gaps."""
     features = np.empty((len(ts), FEATURE_COUNT), dtype=float)
-    for start, end in segment_bounds(ts, offline_mask(cpu, ram)):
+    for start, end in segment_bounds(ts):
         features[start:end] = build_features(cpu[start:end], ram[start:end])
     return features
 
@@ -131,16 +139,13 @@ def training_blocks(
     keep: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Build features from kept rows; return them with the source row indices."""
-    indices = np.flatnonzero(keep)
-    kept_ts, kept_cpu, kept_ram = ts[indices], cpu[indices], ram[indices]
-
     blocks: list[np.ndarray] = []
     used: list[np.ndarray] = []
-    offline = offline_mask(kept_cpu, kept_ram)
-    for start, end in segment_bounds(kept_ts, offline):
-        if not offline[start] and end - start >= MIN_BLOCK_POINTS:
-            blocks.append(build_features(kept_cpu[start:end], kept_ram[start:end]))
-            used.append(indices[start:end])
+    excluded = ~keep
+    for start, end in segment_bounds(ts, excluded):
+        if not excluded[start] and end - start >= MIN_BLOCK_POINTS:
+            blocks.append(build_features(cpu[start:end], ram[start:end]))
+            used.append(np.arange(start, end))
 
     if not blocks:
         return np.empty((0, FEATURE_COUNT), dtype=float), np.empty(0, dtype=int)

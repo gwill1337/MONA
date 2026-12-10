@@ -64,16 +64,19 @@ def _union(queries) -> str:
     return " or ".join(f"({q})" for q in queries)
 
 
-CPU_QUERY = _union(cpu for cpu, _ in EXPORTER_QUERIES.values())
-RAM_QUERY = _union(ram for _, ram in EXPORTER_QUERIES.values())
+LIVE_JOBS = 'max by (job) (up{physical_pc="true"}) == 1'
+CPU_QUERY = f"({_union(cpu for cpu, _ in EXPORTER_QUERIES.values())}) and on (job) ({LIVE_JOBS})"
+RAM_QUERY = f"({_union(ram for _, ram in EXPORTER_QUERIES.values())}) and on (job) ({LIVE_JOBS})"
 
 
-def _query_prometheus(client: httpx2.Client, query: str) -> dict[str, float]:
+def _query_prometheus(
+    client: httpx2.Client, query: str, at: float | None = None
+) -> dict[str, float]:
     """Return {job: value} for a grouped query; empty when the query fails."""
     try:
         response = client.get(
             f"{PROMETHEUS_URL}/api/v1/query",
-            params={"query": query},
+            params={"query": query} if at is None else {"query": query, "time": at},
         )
         response.raise_for_status()
         series_list = response.json().get("data", {}).get("result", [])
@@ -86,7 +89,7 @@ def _query_prometheus(client: httpx2.Client, query: str) -> dict[str, float]:
                 values[job] = value
         return values
     except (httpx2.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
-        logger.warning("Prometheus query failed; storing 0.0 for all devices: %s", exc)
+        logger.warning("Prometheus query failed; skipping collection: %s", exc)
         return {}
 
 
@@ -134,14 +137,24 @@ def collect_and_save():
         ).all()
 
         with httpx2.Client(timeout=PROMETHEUS_TIMEOUT_SECONDS) as client:
-            cpu_by_job = _query_prometheus(client, CPU_QUERY)
-            ram_by_job = _query_prometheus(client, RAM_QUERY)
+            collected_at = datetime.now(UTC)
+            at = collected_at.timestamp()
+            cpu_by_job = _query_prometheus(client, CPU_QUERY, at)
+            ram_by_job = _query_prometheus(client, RAM_QUERY, at)
 
         results = []
         for device in active_devices:
-            cpu = cpu_by_job.get(device.name, 0.0)
-            ram = ram_by_job.get(device.name, 0.0)
-            db.add(Metric(cpu=cpu, ram=ram, device=device.name))
+            if device.name not in cpu_by_job or device.name not in ram_by_job:
+                continue
+            cpu, ram = cpu_by_job[device.name], ram_by_job[device.name]
+            db.add(
+                Metric(
+                    cpu=cpu,
+                    ram=ram,
+                    device=device.name,
+                    timestamp=collected_at,
+                )
+            )
             results.append(
                 {"device": device.name, "cpu": round(cpu, 2), "ram": round(ram, 2)}
             )
@@ -164,7 +177,12 @@ def train_model_task(hours: float, note: str = "", activate: bool = True):
     try:
         since = datetime.now(UTC) - timedelta(hours=hours)
         rows = db.execute(
-            select(Metric.device, Metric.timestamp, Metric.cpu, Metric.ram)
+            select(
+                Metric.device,
+                Metric.timestamp,
+                Metric.cpu,
+                Metric.ram,
+            )
             .where(Metric.timestamp >= since, Metric.device.is_not(None))
             .order_by(Metric.timestamp)
         ).all()

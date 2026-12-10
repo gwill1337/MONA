@@ -6,6 +6,12 @@ import mona_core.tasks as tasks
 from mona_core.db import Anomaly, Device, Metric, TrainedModel
 
 
+@pytest.mark.parametrize("exporter", ["linux", "windows"])
+def test_cpu_rate_window_covers_two_30_second_scrapes(exporter):
+    cpu, _ = tasks.EXPORTER_QUERIES[exporter]
+    assert '[1m]' in cpu
+
+
 def _series(job, value):
     """One Prometheus instant-vector series."""
     metric = {"job": job} if job is not None else {}
@@ -268,25 +274,34 @@ class TestCollectAndSave:
         assert [r["device"] for r in result] == ["pc1"]
         assert db_session.query(Metric).count() == 1
 
-    def test_collect_stores_zero_for_device_missing_in_prometheus(
+    @pytest.mark.parametrize("missing", ["cpu", "ram", "both"])
+    def test_collect_skips_incomplete_devices_and_keeps_measured_zeros(
         self,
         monkeypatch,
         db_session,
         make_device,
         patch_prometheus_client,
+        missing,
     ):
         monkeypatch.delenv("EXPORTERS", raising=False)
         make_device(name="pc1")
         make_device(name="pc2", ip="10.0.0.6")
-        patch_prometheus_client(cpu={"pc1": 10.0}, ram={"pc1": 30.0})
+        cpu = {"pc1": 0.0}
+        ram = {"pc1": 0.0}
+        if missing == "cpu":
+            ram["pc2"] = 20.0
+        if missing == "ram":
+            cpu["pc2"] = 30.0
+        patch_prometheus_client(cpu=cpu, ram=ram)
 
         result = tasks.collect_and_save()
 
-        assert isinstance(result, list)
-        by_device = {r["device"]: r for r in result}
-        assert by_device["pc2"] == {"device": "pc2", "cpu": 0.0, "ram": 0.0}
+        assert result == [{"device": "pc1", "cpu": 0.0, "ram": 0.0}]
+        metric = db_session.query(Metric).one()
+        assert metric.cpu == 0.0
+        assert metric.ram == 0.0
 
-    def test_collect_stores_zeros_when_prometheus_fails(
+    def test_collect_skips_when_prometheus_fails(
         self,
         monkeypatch,
         db_session,
@@ -299,8 +314,8 @@ class TestCollectAndSave:
 
         result = tasks.collect_and_save()
 
-        assert result == [{"device": "pc1", "cpu": 0.0, "ram": 0.0}]
-        assert db_session.query(Metric).count() == 1
+        assert result == []
+        assert db_session.query(Metric).count() == 0
 
     def test_collect_returns_error_on_unexpected_failure(
         self,
@@ -361,7 +376,7 @@ class TestTrainModel:
         assert model.note == "first model"
         assert model.trained_by == "user"
 
-    def test_new_device_stays_in_auto_until_trained_with_enough_points(
+    def test_new_device_uses_zero_metrics_to_reach_training_minimum(
         self, db_session, client, make_device, mock_user_auth
     ):
         minimum = tasks.MIN_TRAINING_POINTS
@@ -371,20 +386,20 @@ class TestTrainModel:
         assert tasks.train_model_task(24)["status"] == "success"
 
         make_device("new")
-        for i in range(minimum + 1):
-            offline = self._metric(i, 2 * minimum + 1, "new")
-            offline.cpu = offline.ram = 0
-            db_session.add(offline)
-        db_session.add_all(self._metric(i, minimum, "new") for i in range(minimum - 1))
+        for i in range(minimum - 1):
+            metric = self._metric(i, minimum, "new")
+            metric.cpu = metric.ram = 0
+            db_session.add(metric)
         db_session.commit()
         assert tasks.train_model_task(24)["status"] == "success"
         info = client.get("/api/v1/model-info").json()
         assert info["auto_device_count"] == 1
         assert info["model"]["points_count"] == minimum
 
-        db_session.add(self._metric(minimum - 1, minimum, "new"))
+        metric = self._metric(minimum - 1, minimum, "new")
+        metric.cpu = metric.ram = 0
+        db_session.add(metric)
         db_session.commit()
-        assert client.get("/api/v1/model-info").json()["auto_device_count"] == 1
         assert tasks.train_model_task(24)["status"] == "success"
         info = client.get("/api/v1/model-info").json()
         assert info["auto_device_count"] == 0

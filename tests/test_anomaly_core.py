@@ -18,7 +18,6 @@ from mona_core.anomaly_core import (
     known_anomaly_mask,
     load_active_model,
     load_model,
-    offline_mask,
     segment_bounds,
     to_epoch,
     training_blocks,
@@ -100,37 +99,29 @@ class TestBuildFeatures:
         assert x[5][5] == 35  # 55 - 20
 
 
-class TestOfflineMask:
-    def test_both_metrics_near_zero_is_offline(self):
-        cpu = np.array([0.0, 0.1, 0.0, 50.0, 0.0])
-        ram = np.array([0.0, 0.1, 30.0, 40.0, 0.2])
-
-        assert offline_mask(cpu, ram).tolist() == [True, True, False, False, False]
-
-
 class TestSegmentBounds:
     def test_empty(self):
-        assert segment_bounds(np.array([]), np.array([], dtype=bool)) == []
+        assert segment_bounds(np.array([])) == []
 
     def test_single_segment(self):
         ts = _ts(5)
 
-        assert segment_bounds(ts, np.zeros(5, dtype=bool)) == [(0, 5)]
+        assert segment_bounds(ts) == [(0, 5)]
 
     def test_splits_on_time_gap(self):
         ts = np.array([0, 15, 30, 200, 215, 230], dtype=float)
 
-        assert segment_bounds(ts, np.zeros(6, dtype=bool)) == [(0, 3), (3, 6)]
+        assert segment_bounds(ts) == [(0, 3), (3, 6)]
 
     def test_gap_equal_to_limit_does_not_split(self):
         ts = np.array([0.0, float(MAX_TRAINING_GAP_SECONDS)])
 
-        assert segment_bounds(ts, np.zeros(2, dtype=bool)) == [(0, 2)]
+        assert segment_bounds(ts) == [(0, 2)]
 
-    def test_splits_on_offline_switch(self):
-        offline = np.array([False, False, True, True, False, False])
+    def test_splits_on_mask_switch(self):
+        split_mask = np.array([False, False, True, True, False, False])
 
-        assert segment_bounds(_ts(6), offline) == [(0, 2), (2, 4), (4, 6)]
+        assert segment_bounds(_ts(6), split_mask) == [(0, 2), (2, 4), (4, 6)]
 
 
 class TestBuildFeaturesSegmented:
@@ -142,6 +133,15 @@ class TestBuildFeaturesSegmented:
 
         assert np.array_equal(segmented, build_features(cpu, ram))
 
+    def test_measured_zeros_do_not_split_a_contiguous_series(self):
+        cpu = np.array([10.0, 0, 20, 0, 30, 40])
+        ram = np.array([20.0, 0, 30, 0, 40, 50])
+
+        features = build_features_segmented(_ts(6), cpu, ram)
+
+        assert np.array_equal(features, build_features(cpu, ram))
+        assert features[2, 2] == 20
+
     def test_deltas_do_not_cross_time_gaps(self):
         ts = np.array([0, 15, 30, 300, 315, 330], dtype=float)
         cpu = np.array([10.0, 20, 30, 40, 50, 60])
@@ -152,16 +152,16 @@ class TestBuildFeaturesSegmented:
         assert list(x[3]) == [40, 40, 0, 0, 0, 0]  # first row after the gap
         assert x[4][2] == 10
 
-    def test_deltas_do_not_cross_offline_periods(self):
+    def test_deltas_include_measured_zero_values(self):
         cpu = np.array([10.0, 20, 0, 0, 30, 40])
         ram = np.array([10.0, 20, 0, 0, 30, 40])
 
         x = build_features_segmented(_ts(6), cpu, ram)
 
         assert x[1][2] == 10
-        assert list(x[2]) == [0, 0, 0, 0, 0, 0]
-        assert list(x[4]) == [30, 30, 0, 0, 0, 0]  # back online: no jump from 0
-        assert x[5][2] == 10
+        assert x[2][2:4].tolist() == [-20, -20]
+        assert x[4][2:4].tolist() == [30, 30]
+        assert x[5][4:6].tolist() == [30, 30]
 
 
 # ─── known anomaly exclusion ────────────────────────────────────────────────
@@ -247,6 +247,17 @@ class TestKnownAnomalyMask:
 
 # ─── training blocks ────────────────────────────────────────────────────────
 class TestTrainingBlocks:
+    def test_measured_zeros_are_included(self):
+        ts = _ts(10)
+        cpu = np.zeros(10)
+        ram = np.zeros(10)
+
+        features, used = training_blocks(ts, cpu, ram, np.ones(10, dtype=bool))
+
+        assert features.shape == (10, FEATURE_COUNT)
+        assert not features[:, :2].any()
+        assert used.tolist() == list(range(10))
+
     def test_returns_features_and_source_indices(self):
         ts = _ts(10)
         cpu = 10.0 + np.arange(10)

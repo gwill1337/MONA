@@ -179,6 +179,21 @@ def _seed(
 
 
 class TestDetectAnomalies:
+    def test_zero_metrics_are_scored(self, db_session, fake_detector):
+        fake_detector()
+        _seed(
+            db_session,
+            cpu=0,
+            ram=0,
+            recent=3,
+            history_cpu=50,
+            history_ram=40,
+        )
+
+        result = ml.detect_anomalies()
+
+        assert result["devices_checked"] == 1
+
     def test_skip_device_with_not_enough_points(self, db_session):
         _seed(db_session, cpu=50, ram=40, recent=ml.settings.min_points - 1, history=0)
 
@@ -339,6 +354,104 @@ class TestDetectAnomalies:
         monkeypatch.setattr(ml, "_load_user_model", boom)
 
         result = ml.detect_anomalies()
+
+        assert result["status"] == "error"
+        assert "Server error" in result["error"]
+
+    def test_batch_window_caps_metrics_per_device(self, db_session, monkeypatch):
+        monkeypatch.setattr(ml.settings, "window", 5)
+        _seed(db_session, device="srv-1", cpu=50, ram=40, recent=4, history=4)
+        _seed(db_session, device="srv-2", cpu=60, ram=45, recent=2, history=1)
+
+        by_device = ml._fetch_chunk_metrics(db_session, ["srv-1", "srv-2"])
+
+        assert len(by_device["srv-1"]) == 5
+        assert len(by_device["srv-2"]) == 3
+        assert by_device["srv-1"][0].timestamp < by_device["srv-1"][-1].timestamp
+
+    def test_anomaly_history_applies_each_device_cutoff(self, db_session):
+        now = datetime.now(UTC)
+        for device in ("a", "b"):
+            for age in (1, 10):
+                ts = now - timedelta(days=age)
+                metric = Metric(device=device, timestamp=ts, cpu=90, ram=50)
+                db_session.add(metric)
+                db_session.flush()
+                db_session.add(Anomaly(metric_id=metric.id, device=device, timestamp=ts,
+                                       cpu=90, ram=50, reason="cpu", score=-1))
+        db_session.commit()
+        history = ml._fetch_known_anomalies(db_session, {
+            "a": now - timedelta(days=2), "b": now - timedelta(days=11),
+        })
+        assert {device: len(rows) for device, rows in history.items()} == {"a": 1, "b": 2}
+
+    def test_dispatches_chunks_when_devices_exceed_chunk_size(
+        self, db_session, monkeypatch, fake_detector
+    ):
+        fake_detector()
+        monkeypatch.setattr(ml, "AUTO_CHUNK_SIZE", 2)
+        for idx in range(5):
+            _seed(db_session, device=f"srv-{idx}", cpu=95, ram=40, recent=2)
+
+        dispatched = {}
+
+        class FakeGroup:
+            def __init__(self, sigs):
+                dispatched["signatures"] = list(sigs)
+
+            def apply_async(self, **kwargs):
+                dispatched["apply_kwargs"] = kwargs
+
+        monkeypatch.setattr(ml, "group", FakeGroup)
+
+        result = ml.detect_anomalies()
+
+        assert result == {"status": "dispatched", "chunks": 3, "devices": 5}
+        assert dispatched["apply_kwargs"] == {"expires": ml.TASK_EXPIRES_SECONDS}
+        assert [len(sig.args[0]) for sig in dispatched["signatures"]] == [2, 2, 1]
+
+        total_checked = 0
+        total_anomalies = 0
+        for sig in dispatched["signatures"]:
+            chunk_result = ml.detect_chunk(*sig.args)
+            assert chunk_result["status"] == "ok"
+            total_checked += chunk_result["devices_checked"]
+            total_anomalies += chunk_result["anomalies_found"]
+
+        assert total_checked == 5
+        assert total_anomalies == 10
+        assert db_session.query(Anomaly).count() == 10
+
+    def test_user_model_uses_larger_chunk_size(
+        self,
+        db_session,
+        monkeypatch,
+        make_trained_model,
+        trained_model_bytes,
+    ):
+        monkeypatch.setattr(ml, "AUTO_CHUNK_SIZE", 1)
+        monkeypatch.setattr(ml, "USER_MODEL_CHUNK_SIZE", 3)
+        devices = ["srv-1", "srv-2", "srv-3"]
+        for device in devices:
+            _seed(db_session, device=device, cpu=50, ram=40, recent=2)
+
+        record = make_trained_model(model_data=trained_model_bytes, points_count=200)
+        record.trained_devices = devices
+        db_session.commit()
+
+        result = ml.detect_anomalies()
+
+        assert result["status"] == "ok"
+        assert result["mode"] == "user_model"
+        assert result["devices_checked"] == 3
+
+    def test_detect_chunk_error_returns_error_status(self, monkeypatch):
+        def boom(db):
+            raise RuntimeError("chunk boom")
+
+        monkeypatch.setattr(ml, "_load_user_model", boom)
+
+        result = ml.detect_chunk(["srv-1"], 0.0)
 
         assert result["status"] == "error"
         assert "Server error" in result["error"]
