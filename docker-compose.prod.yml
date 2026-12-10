@@ -1,4 +1,19 @@
-version: '3.8'
+# vars
+x-celery-env: &celery-env
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  POSTGRES_USER: ${POSTGRES_USER:-myuser}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+  POSTGRES_DB: ${POSTGRES_DB:-mydb}
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: ${POSTGRES_PORT:-5432}
+  DATABASE_URL: ${database_url:-}
+  REDIS_URL: ${redis_url:-redis://redis:6379}
+  PROMETHEUS_URL: ${prometheus_url:-http://prometheus:9090}
+  EXPORTERS: ${EXPORTERS:-}
+  WINDOW: ${window:-500}
+  MIN_POINTS: ${min_points:-30}
+  CONTAMINATION: ${contamination:-0.05}
+  SCORE_THRESHOLD: ${score_threshold:--0.05}
 
 services:
   # ─── PostgreSQL ─────────────────────────────────────────────────────────
@@ -121,13 +136,14 @@ services:
     networks:
       - mona
 
-  # ─── Celery worker (metrics collection + ML training/inference) ───────
-  celery-worker:
+  # ─── Celery workers (metrics collection + ML training/inference) ───────
+
+  celery-collect:
     build:
       context: .
       dockerfile: ./docker/Dockerfile.celery
     image: mona-celery:local
-    container_name: mona-celery-worker
+    container_name: mona-celery-collect
     restart: unless-stopped
     depends_on:
       postgres:
@@ -136,22 +152,33 @@ services:
         condition: service_healthy
       api:
         condition: service_healthy
-    environment:
-      LOG_LEVEL: ${LOG_LEVEL:-INFO}
-      POSTGRES_USER: ${POSTGRES_USER:-myuser}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
-      POSTGRES_DB: ${POSTGRES_DB:-mydb}
-      POSTGRES_HOST: postgres
-      POSTGRES_PORT: ${POSTGRES_PORT:-5432}
-      DATABASE_URL: ${database_url:-}
-      REDIS_URL: ${redis_url:-redis://redis:6379}
-      PROMETHEUS_URL: ${prometheus_url:-http://prometheus:9090}
-      EXPORTERS: ${EXPORTERS:-}
-      WINDOW: ${window:-500}
-      MIN_POINTS: ${min_points:-30}
-      CONTAMINATION: ${contamination:-0.05}
-      SCORE_THRESHOLD: ${score_threshold:--0.05}
-    command: celery -A mona_core.celery_conf worker --loglevel=info
+    environment: *celery-env
+    command: celery -A mona_core.celery_conf worker -Q collect --concurrency=1 --loglevel=info
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A mona_core.celery_conf inspect ping -d celery@$$HOSTNAME || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+    networks:
+      - mona
+
+  celery-ml:
+    build:
+      context: .
+      dockerfile: ./docker/Dockerfile.celery
+    image: mona-celery:local
+    container_name: mona-celery-ml
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    environment: *celery-env
+    command: celery -A mona_core.celery_conf worker -Q ml --loglevel=info --autoscale=8,1
     healthcheck:
       test: ["CMD-SHELL", "celery -A mona_core.celery_conf inspect ping -d celery@$$HOSTNAME || exit 1"]
       interval: 30s

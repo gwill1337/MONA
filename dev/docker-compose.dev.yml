@@ -109,12 +109,12 @@ services:
       retries: 5
       start_period: 15s
 
-  celery-worker:
+  celery-collect:
     build:
       context: ..
       dockerfile: dev/Dockerfile.dev.fastapi
     image: mona-api-dev:local
-    container_name: mona-celery-worker-dev
+    container_name: mona-celery-collect-dev
     restart: unless-stopped
     depends_on:
       postgres:
@@ -139,7 +139,39 @@ services:
       - ..:/app
       - api_venv:/app/.venv
     working_dir: /app
-    command: uv run celery -A celery_conf worker --loglevel=info
+    command: uv run celery -A celery_conf worker -Q collect --concurrency=1 --loglevel=info 
+
+  celery-ml:
+    build:
+      context: ..
+      dockerfile: dev/Dockerfile.dev.fastapi
+    image: mona-api-dev:local
+    container_name: mona-celery-ml-dev
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    env_file:
+      - .env.dev
+    environment:
+      LOG_LEVEL: ${LOG_LEVEL:-DEBUG}
+      PYTHONPATH: /app/mona_core
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: ${POSTGRES_PORT:-5432}
+      REDIS_URL: redis://redis:6379
+      PROMETHEUS_URL: http://prometheus:9090
+      # Comma-separated jobName:host[:port] entries; port defaults to 9100, e.g. pc-test:10.0.1.1:9543.
+      # Leave empty and manage devices via the Admin panel instead, if you prefer.
+      EXPORTERS: ${EXPORTERS:-}
+    volumes:
+      - ..:/app
+      - api_venv:/app/.venv
+    working_dir: /app
+    command: uv run celery -A celery_conf worker -Q ml --loglevel=info --autoscale=8,1
 
   celery-beat:
     build:

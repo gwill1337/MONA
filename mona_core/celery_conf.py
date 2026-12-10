@@ -21,6 +21,12 @@ app.conf.update(
     worker_prefetch_multiplier=1,
     result_expires=3600,
     broker_connection_retry_on_startup=True,
+    task_default_queue="default",
+    task_routes={
+        "tasks.collect_and_save": {"queue": "collect"},
+        "ml.*": {"queue": "ml"},
+        "tasks.train_model_task": {"queue": "ml"},
+    },
 )
 
 app.conf.beat_schedule = {

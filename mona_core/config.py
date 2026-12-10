@@ -54,3 +54,11 @@ settings = Settings()
 redis_url = settings.redis_url
 redis_client = from_url(redis_url, decode_responses=True)
 celery_client = Celery("mona", broker=redis_url, backend=redis_url)
+celery_client.conf.update(
+    task_default_queue="default",
+    task_routes={
+        "tasks.collect_and_save": {"queue": "collect"},
+        "ml.*": {"queue": "ml"},
+        "tasks.train_model_task": {"queue": "ml"},
+    },
+)
