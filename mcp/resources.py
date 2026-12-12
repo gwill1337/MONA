@@ -21,7 +21,7 @@ def get_mona_overview_documentation() -> str:
         - Prometheus: time-series monitoring and metric collection.
         - Grafana: dashboards and visualization.
         - Loki: log aggregation.
-        - ML: Isolation Forest-based anomaly detection.
+        - ML: CPU pattern and RAM pressure detection.
         - React: web interface.
 
         ## Data entities
@@ -115,28 +115,14 @@ def get_metrics_documentation() -> str:
 
         ## 4. Anomaly Detection
 
-        MONA uses an Isolation Forest-based anomaly detection pipeline.
+        MONA checks for sustained CPU patterns and for held RAM pressure or
+        distributed growth. After a week with sufficient data, device-specific
+        gradient boosting and daily recurrence checks refine the result.
+        A manually trained profile can replace the automatic profile.
+        Samples are collected every 30 seconds. Hits up to 450 seconds apart
+        share an episode. Look at both metrics around the opening timestamp.
 
-        The current model implementation uses CPU and RAM values together
-        with their changes over time, including delta features.
-
-        Configured model parameters include:
-
-        - WINDOW = 500
-        - MIN_POINTS = 30
-        - contamination = 0.05
-        - threshold = -0.05
-
-        These are implementation parameters, not universal operational
-        thresholds. Verify the active model configuration before relying
-        on them in an investigation.
-
-        The anomaly score is a model-specific value. Do not interpret it
-        as a percentage, probability of failure or direct measure of severity
-        unless the implementation explicitly defines that meaning.
-
-        An anomaly indicates unusual behavior relative to the model's learned
-        patterns. It does not necessarily indicate a real incident or failure.
+        The v2 score is the highest triggering five-minute mean divided by 100. It describes pressure, not the probability of failure.
 
         ## 5. Investigating an Anomaly
 

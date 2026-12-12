@@ -1,6 +1,6 @@
 [project]
 name = "mona"
-version = "1.0.2"
+version = "2.0.0"
 description = "toml for mona project"
 readme = "README.md"
 requires-python = ">=3.13"
@@ -70,7 +70,7 @@ dev = [
     "fakeredis>=2.37.1",
     "pytest-asyncio>=1.4.0",
     "mypy>=2.3.1",
-    "skops>=0.14.0",
+    "scipy>=1.13.0",
     "alembic>=1.19.1",
 ]
 docker-fastapi = [
@@ -88,5 +88,5 @@ worker = [
     "numpy>=2.5.1",
     "pyyaml>=6.0.1",
     "scikit-learn>=1.9.0",
-    "skops>=0.14.0",
+    "scipy>=1.13.0",
 ]

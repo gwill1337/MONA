@@ -26,13 +26,13 @@ def _model_dict(m: TrainedModel) -> dict:
 
 @mcp.tool()
 def train_anomaly_model(
-    hours: float = 1.0,
+    hours: float = 24.0,
     note: str = "Trained via MCP AI",
     activate: bool = True,
 ) -> str:
     """
     Submit a background training job for the anomaly detection model
-    (Isolation Forest). Uses the same Celery task as the web UI.
+    (per-device gradient boosting). Uses the same Celery task as the web UI.
 
     Training is asynchronous: this tool only submits the job and returns a
     task_id. Use get_task_status(task_id) to follow it.
@@ -43,15 +43,15 @@ def train_anomaly_model(
     Only call this when the user explicitly asks for training.
 
     Args:
-        hours: Hours of recent data to train on (0-168, default 1).
+        hours: Hours of recent data to train on (1.5-168, default 24).
         note: Text note or description for the saved model.
         activate: If true (default) the new model becomes the active one used
             by anomaly detection. If false it is only saved; it can be
             activated later with activate_model.
     """
-    if not 0 < hours <= 24 * 7:
+    if not 1.5 <= hours <= 24 * 7:
         return json.dumps(
-            {"status": "error", "message": "hours must be > 0 and <= 168"}
+            {"status": "error", "message": "hours must be >= 1.5 and <= 168"}
         )
 
     try:

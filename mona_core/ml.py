@@ -1,89 +1,30 @@
+"""Chunked inference and persistence of CPU / RAM episode openings."""
+
 import logging
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 
-import numpy as np
 from celery import group
-from sqlalchemy import DateTime, String, column, func, select, true, values
+from sqlalchemy import String, column, func, select, true, values
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import FromClause
 
-from mona_core.anomaly_core import (
-    ANOMALY_EXCLUSION_AFTER_MINUTES,
-    FEATURE_COUNT,
-    MAX_TRAINING_GAP_SECONDS,
-    as_utc,
-    build_features_segmented,
-    fit_detector,
-    hourly_cpu_history,
-    known_anomaly_mask,
-    load_model,
-    seasonal_cpu_level,
-    to_epoch,
-    training_blocks,
-)
+from mona_core.anomaly_core import TICK, as_utc, fill, grid
+from mona_core.boosting import WEEK, Profile, fit_profile, load_model
 from mona_core.celery_conf import TASK_EXPIRES_SECONDS, app
-from mona_core.config import settings
-from mona_core.db import Anomaly, Metric, SessionLocal
+from mona_core.db import Anomaly, DeviceProfile, Metric, SessionLocal, TrainedModel
+from mona_core.detection import DETECTION_LOOKBACK_MINUTES, detect
 from mona_core.model_registry import get_active
 
 logger = logging.getLogger(__name__)
-
-DETECTION_LOOKBACK_MINUTES = 5
-WEAK_COMBINED_LIMIT = 80
 AUTO_CHUNK_SIZE = 50
 USER_MODEL_CHUNK_SIZE = 200
-ANOMALY_HISTORY_MARGIN = timedelta(
-    minutes=ANOMALY_EXCLUSION_AFTER_MINUTES,
-    seconds=MAX_TRAINING_GAP_SECONDS,
-)
-
-
-def _describe_reason(
-    cpu: float,
-    ram: float,
-    cpu_d1: float,
-    ram_d1: float,
-    cpu_d5: float,
-    ram_d5: float,
-) -> str | None:
-    """Explain a detected anomaly; None when no single factor stands out."""
-    parts: list[str] = []
-
-    if cpu > 85:
-        parts.append(f"high cpu={cpu:.1f}%")
-    if ram > 85:
-        parts.append(f"high ram={ram:.1f}%")
-
-    if abs(cpu_d1) > 20:
-        sign = "▲" if cpu_d1 > 0 else "▼"
-        parts.append(f"sudden cpu change {sign}{abs(cpu_d1):.1f}%")
-    if abs(ram_d1) > 15:
-        sign = "▲" if ram_d1 > 0 else "▼"
-        parts.append(f"sudden ram change {sign}{abs(ram_d1):.1f}%")
-
-    if abs(cpu_d5) > 30:
-        parts.append(f"cpu changed by {cpu_d5:+.1f}% over 5 samples")
-    if abs(ram_d5) > 20:
-        parts.append(f"ram changed by {ram_d5:+.1f}% over 5 samples")
-
-    return ", ".join(parts) or None
-
-
-def _load_user_model(db: Session):
-    """Load the active user model, falling back to auto-mode if it cannot be read."""
-    try:
-        record = get_active(db)
-        if record is not None:
-            return load_model(record.model_data), set(record.trained_devices)
-    except Exception:
-        logger.exception("Cannot load the active user model; using auto-mode")
-    return None, set()
+HISTORY_POINTS = 180
 
 
 def _fetch_chunk_metrics(db: Session, devices: list[str]) -> dict[str, list]:
-    """Fetch the latest `settings.window` metrics per device in one batch query."""
+    """Fetch the latest `HISTORY_POINTS` metrics per device in one batch query."""
     if not devices:
         return {}
 
@@ -104,7 +45,7 @@ def _fetch_chunk_metrics(db: Session, devices: list[str]) -> dict[str, list]:
             select(*fields)
             .where(Metric.device == requested.c.device)
             .order_by(*newest)
-            .limit(settings.window)
+            .limit(HISTORY_POINTS)
             .correlate(requested)
             .lateral("latest")
         )
@@ -122,7 +63,7 @@ def _fetch_chunk_metrics(db: Session, devices: list[str]) -> dict[str, list]:
             .subquery()
         )
         stmt = select(*(latest.c[f.key] for f in fields)).where(
-            latest.c.rn <= settings.window
+            latest.c.rn <= HISTORY_POINTS
         )
 
     rows = db.execute(stmt.order_by(latest.c.device, latest.c.timestamp, latest.c.id))
@@ -132,217 +73,146 @@ def _fetch_chunk_metrics(db: Session, devices: list[str]) -> dict[str, list]:
     return by_device
 
 
-def _fetch_known_anomalies(
-    db: Session,
-    history_starts: dict[str, datetime],
-) -> dict[str, list[datetime]]:
-    """Read only the anomaly history needed by each device's training window."""
-    if not history_starts:
+def _device_histories(db: Session, devices: list[str]) -> dict:
+    """Load the first sample, auto profile and latest episode in one batch."""
+    if not devices:
         return {}
-
-    bounds = (
-        values(
-            column("device", String),
-            column("since", DateTime(timezone=True)),
+    requested = (
+        values(column("device", String)).data([(d,) for d in devices]).cte("requested")
+    )
+    first = (
+        select(Metric.id)
+        .where(Metric.device == requested.c.device)
+        .order_by(Metric.timestamp, Metric.id)
+        .limit(1)
+        .correlate(requested)
+        .scalar_subquery()
+    )
+    latest_episode = (
+        select(Anomaly.id)
+        .where(Anomaly.device == requested.c.device)
+        .order_by(Anomaly.timestamp.desc(), Anomaly.id.desc())
+        .limit(1)
+        .correlate(requested)
+        .scalar_subquery()
+    )
+    stmt = (
+        select(
+            requested.c.device,
+            Anomaly,
+            Metric.id,
+            Metric.timestamp,
+            DeviceProfile.training_day,
+            DeviceProfile.profile,
         )
-        .data(list(history_starts.items()))
-        .cte("bounds")
+        .select_from(requested)
+        .join(Metric, Metric.id == first)
+        .outerjoin(DeviceProfile, DeviceProfile.first_metric_id == Metric.id)
+        .outerjoin(Anomaly, Anomaly.id == latest_episode)
     )
-    rows = db.execute(
-        select(Anomaly.device, Anomaly.timestamp)
-        .join(bounds, Anomaly.device == bounds.c.device)
-        .where(Anomaly.timestamp >= bounds.c.since)
-    )
-
-    known_by_device: dict[str, list[datetime]] = defaultdict(list)
-    for device, timestamp in rows:
-        known_by_device[device].append(timestamp)
-    return known_by_device
+    return {r.device: r for r in db.execute(stmt)}
 
 
-def _score_device(
-    device: str,
-    rows: list,
-    cutoff_new: float,
-    user_detector,
-    trained_devices: set[str],
-    known_times: list[datetime],
-    hourly_cpu: dict[int, float] | None = None,
-) -> tuple[str, list[dict]] | None:
-    """Run anomaly detection on one device's metric series; None if skipped."""
-    if len(rows) < settings.min_points:
-        logger.debug(
-            "%s: not enough metric points (%d/%d)",
-            device,
-            len(rows),
-            settings.min_points,
-        )
-        return None
-
-    ts = to_epoch(row.timestamp for row in rows)
-    cpu = np.asarray([row.cpu for row in rows], dtype=float)
-    ram = np.asarray([row.ram for row in rows], dtype=float)
-    profile = hourly_cpu or {}
-    uses_original_features = (
-        user_detector is not None
-        and device in trained_devices
-        and getattr(user_detector[1], "n_features_in_", None) == FEATURE_COUNT
-    )
-    features = build_features_segmented(
-        ts, cpu, ram, None if uses_original_features else profile
-    )
-
-    recent_mask = ts >= cutoff_new
-    recent_indices = np.flatnonzero(recent_mask).tolist()
-    if not recent_indices:
-        return None
-
-    excluded_count = 0
-    if user_detector is not None and device in trained_devices:
-        mode = "user_model"
-        model, scaler = user_detector
-        train_count = 0
-    else:
-        mode = "auto"
-        excluded = known_anomaly_mask(ts, cpu, ram, known_times)
-        excluded_count = int((excluded & ~recent_mask).sum())
-
-        x_train, _ = training_blocks(ts, cpu, ram, ~recent_mask & ~excluded, profile)
-        train_count = len(x_train)
-        if train_count < settings.min_points:
-            logger.debug(
-                "%s: not enough clean contiguous points for auto-mode (%d/%d)",
-                device,
-                train_count,
-                settings.min_points,
+def _auto_profile(
+    db: Session, history, latest: datetime
+) -> tuple[Profile | None, float | None]:
+    origin = as_utc(history.timestamp)
+    days = (as_utc(latest) - origin).days
+    if days < 7:
+        return None, None
+    if history.profile is not None:
+        try:
+            profile = Profile.decode(history.profile)
+            return profile, profile.origin + WEEK * TICK
+        except Exception:
+            logger.exception(
+                "Invalid stored profile for %s, rebuilding", history.device
             )
-            return None
+    elif history.training_day == days:
+        return None, None
 
-        model, scaler = fit_detector(x_train)
-
-    scaled = scaler.transform(features[recent_indices])
-    scores = model.decision_function(scaled)
-    predictions = np.where(scores < 0, -1, 1)
-
-    logger.debug(
-        "%s | mode=%s | total=%d | train=%d | excluded_known_anomaly=%d | checked=%d | predicted_anomalies=%d",
-        device,
-        mode,
-        len(rows),
-        train_count,
-        excluded_count,
-        len(recent_indices),
-        int(np.count_nonzero(predictions == -1)),
+    # Retry a sparse week at most once per completed device day.
+    day = (
+        history.training_day
+        if history.profile is not None
+        else (7 if history.training_day is None else days)
     )
-
-    candidates: list[dict] = []
-    for position, index in enumerate(recent_indices):
-        if predictions[position] != -1:
-            continue
-        score = float(scores[position])
-        if score >= settings.score_threshold:
-            continue
-
-        row = rows[index]
-        reason = _describe_reason(
-            row.cpu, row.ram, *(float(v) for v in features[index, 2:6])
+    end = origin + timedelta(days=day)
+    start = end - timedelta(days=7)
+    stmt = (
+        select(Metric.timestamp, Metric.cpu, Metric.ram)
+        .where(
+            Metric.device == history.device,
+            Metric.timestamp >= start,
+            Metric.timestamp < end,
         )
-        if not uses_original_features:
-            rise_30m, rise_2h = features[index, 6:]
-            if rise_30m >= 4 or rise_2h >= 8:
-                trend = (
-                    f"rising RAM (30 min: {rise_30m:+.1f} pp, 2 h: {rise_2h:+.1f} pp)"
-                )
-                reason = f"{reason}, {trend}" if reason else trend
-            if profile and reason is None and features[index, 0] >= 65:
-                expected = seasonal_cpu_level(int(ts[index] // 3600), profile)
-                if expected is not None:
-                    reason = (
-                        f"CPU above seasonal level ({row.cpu:.1f}% vs {expected:.1f}%)"
-                    )
-        if reason is None:
-            if row.cpu < WEAK_COMBINED_LIMIT and row.ram < WEAK_COMBINED_LIMIT:
-                continue
-            reason = f"combined anomaly (cpu={row.cpu:.1f}%, ram={row.ram:.1f}%)"
-
-        candidates.append(
-            {
-                "metric_id": row.id,
-                "cpu": row.cpu,
-                "ram": row.ram,
-                "timestamp": as_utc(row.timestamp),
-                "reason": reason,
-                "score": round(score, 4),
-                "device": row.device,
-            }
+        .order_by(Metric.timestamp, Metric.id)
+    )
+    data, valid, _ = grid(db.execute(stmt), start.timestamp(), WEEK)
+    try:
+        profile = fit_profile(fill(data, valid), valid, start.timestamp())
+    except Exception:
+        logger.exception(
+            "Auto training failed for %s. Keeping installation rules until the next device day.",
+            history.device,
         )
-
-    return mode, candidates
+        profile = None
+    fields = dict(
+        training_day=day, profile=profile.encode() if profile is not None else None
+    )
+    db.execute(
+        insert(DeviceProfile)
+        .values(first_metric_id=history.id, **fields)
+        .on_conflict_do_update(index_elements=["first_metric_id"], set_=fields)
+    )
+    return profile, end.timestamp()
 
 
 def _detect_chunk(
     db: Session,
     devices: list[str],
     cutoff_new: float,
-    user_detector=None,
-    trained_devices: set[str] | None = None,
+    record: TrainedModel | None = None,
     *,
     load_user: bool = False,
 ) -> dict:
-    """Detect and persist anomalies for a batch of devices using batch DB queries."""
     if load_user:
-        user_detector, trained_devices = _load_user_model(db)
-    trained_set = trained_devices or set()
-
+        record = get_active(db)
     by_device = _fetch_chunk_metrics(db, devices)
-    history_starts = {
-        device: as_utc(rows[0].timestamp) - ANOMALY_HISTORY_MARGIN
-        for device, rows in by_device.items()
-        if len(rows) >= settings.min_points
-        and as_utc(rows[-1].timestamp).timestamp() >= cutoff_new
-        and (user_detector is None or device not in trained_set)
-    }
-    known_by_device = _fetch_known_anomalies(db, history_starts)
-
     active = {
         device: rows
         for device, rows in by_device.items()
         if rows and as_utc(rows[-1].timestamp).timestamp() >= cutoff_new
     }
-    profiles = (
-        hourly_cpu_history(
-            db,
-            list(active),
-            min(rows[0].timestamp for rows in active.values()),
-            max(rows[-1].timestamp for rows in active.values()),
-        )
-        if active
-        else {}
-    )
+    histories = _device_histories(db, list(active))
+    manual = {}
+    if record is not None and set(active).intersection(record.trained_devices):
+        try:
+            manual = load_model(record.model_data, record.trained_devices)
+        except Exception:
+            logger.exception("Invalid manual profiles, using auto mode")
 
     modes: set[str] = set()
     candidates: list[dict] = []
     devices_checked = 0
-
-    for device in devices:
-        rows = by_device.get(device)
-        if not rows:
+    profile: Profile | None
+    switch: float | None
+    for device, rows in active.items():
+        history = histories.get(device)
+        if history is None:
             continue
-        scored = _score_device(
-            device,
-            rows,
-            cutoff_new,
-            user_detector,
-            trained_set,
-            known_by_device.get(device, []),
-            profiles.get(device),
-        )
-        if scored is None:
-            continue
-        mode, device_candidates = scored
-        modes.add(mode)
+        origin = as_utc(history.timestamp).timestamp()
+        if device in manual and record is not None:
+            profile = manual[device]
+            switch = as_utc(record.trained_at).timestamp()
+            modes.add("user_model")
+        else:
+            profile, switch = _auto_profile(db, history, rows[-1].timestamp)
+            modes.add("auto")
         devices_checked += 1
-        candidates.extend(device_candidates)
+        candidates.extend(
+            detect(rows, origin, cutoff_new, profile, switch, previous=history.Anomaly)
+        )
 
     inserted_count = 0
     if candidates:
@@ -353,13 +223,14 @@ def _detect_chunk(
             candidates,
         )
         inserted_count = len(inserted_ids.all())
-        db.commit()
+
         logger.info(
             "Saved %d new anomalies across %d checked devices",
             inserted_count,
             devices_checked,
         )
 
+    db.commit()
     return {
         "status": "ok",
         "mode": "mixed" if len(modes) > 1 else next(iter(modes), "auto"),
@@ -391,7 +262,8 @@ def detect_anomalies():
             datetime.now(UTC) - timedelta(minutes=DETECTION_LOOKBACK_MINUTES)
         ).timestamp()
 
-        user_detector, trained_devices = _load_user_model(db)
+        record = get_active(db)
+        trained_devices = set(record.trained_devices) if record else set()
         devices = [
             device
             for device in db.scalars(select(Metric.device).distinct()).all()
@@ -399,7 +271,7 @@ def detect_anomalies():
         ]
 
         all_user_mode = (
-            user_detector is not None
+            record is not None
             and bool(devices)
             and set(devices).issubset(trained_devices)
         )
@@ -410,8 +282,7 @@ def detect_anomalies():
                 db,
                 devices,
                 cutoff_new,
-                user_detector=user_detector,
-                trained_devices=trained_devices,
+                record=record,
             )
 
         chunks = [

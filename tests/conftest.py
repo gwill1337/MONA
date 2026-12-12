@@ -281,25 +281,10 @@ def make_device(db_session):
 
 @pytest.fixture(scope="session")
 def trained_model_bytes():
-    """Serialized (model, scaler) made by the real anomaly_core pipeline.
-
-    Hand-made fakes can't be used here: dump_model/load_active_model go through
-    a trusted-types serializer, so custom test classes fail to load and
-    detection silently falls back to auto-mode.
-    """
-    from mona_core.anomaly_core import dump_model, fit_detector
-
-    rng = np.random.default_rng(0)
-    n = 200
-    features = np.column_stack(
-        [
-            rng.normal(50, 5, n),  # cpu
-            rng.normal(40, 5, n),  # ram
-            rng.normal(0, 1, (n, 4)),  # cpu_d1, ram_d1, cpu_d5, ram_d5
-        ]
-    )
-    model, scaler = fit_detector(features)
-    return dump_model(model, scaler)
+    from mona_core.boosting import fit_profile, dump_model
+    profile = fit_profile(np.full((200,2),30.), np.ones(200,bool),0)
+    assert profile is not None
+    return dump_model({"srv-1":profile})
 
 
 @pytest.fixture()

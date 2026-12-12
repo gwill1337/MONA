@@ -96,8 +96,8 @@ def list_models(db: Session = Depends(get_db)) -> ModelListOut:
 )
 def train_model(
     hours: float = Query(
-        default=1.0,
-        ge=0,
+        default=24.0,
+        ge=1.5,
         le=24 * 7,
         description="Hours of recent data to use for training",
     ),

@@ -16,12 +16,6 @@ class Settings(BaseSettings):
     lockout_seconds: int = 300
     session_ttl: int = 43200
 
-    # ML
-    window: int = 500
-    min_points: int = 30
-    contamination: float = 0.05
-    score_threshold: float = -0.05
-
     # DB
     redis_url: str = "redis://redis:6379"
 

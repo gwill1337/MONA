@@ -333,13 +333,13 @@ class TestCollectAndSave:
 
 
 class TestTrainModel:
-    def _metric(self, i, total=40, device="pc1"):
-        """`total` points, one per minute, the last one a minute ago."""
+    def _metric(self, i, total=240, device="pc1"):
+        """`total` points, at a 30-second cadence."""
         return Metric(
-            cpu=30 + i,
-            ram=40 + i,
+            cpu=30 + i % 10,
+            ram=40 + i % 5,
             device=device,
-            timestamp=datetime.now(UTC) - timedelta(minutes=total - i),
+            timestamp=datetime.now(UTC) - timedelta(seconds=30*(total-i)),
         )
 
     def test_not_enough_points(
@@ -360,18 +360,18 @@ class TestTrainModel:
         self,
         db_session,
     ):
-        db_session.add_all([self._metric(i) for i in range(40)])
+        db_session.add_all([self._metric(i) for i in range(240)])
         db_session.commit()
 
         result = tasks.train_model_task(24, "first model")
 
         assert result["status"] == "success"
-        assert "40 clean points" in result["message"]
+        assert "240 clean points" in result["message"]
 
         model = db_session.query(TrainedModel).first()
 
         assert model is not None
-        assert model.points_count == 40
+        assert model.points_count == 240
         assert model.trained_devices == ["pc1"]
         assert model.note == "first model"
         assert model.trained_by == "user"
@@ -406,7 +406,7 @@ class TestTrainModel:
         assert info["model"]["points_count"] == 2 * minimum
 
     def test_train_activates_by_default(self, db_session):
-        db_session.add_all([self._metric(i) for i in range(40)])
+        db_session.add_all([self._metric(i) for i in range(240)])
         db_session.commit()
 
         tasks.train_model_task(24, "")
@@ -415,7 +415,7 @@ class TestTrainModel:
         assert model.is_active is True
 
     def test_train_without_activation(self, db_session):
-        db_session.add_all([self._metric(i) for i in range(40)])
+        db_session.add_all([self._metric(i) for i in range(240)])
         db_session.commit()
 
         result = tasks.train_model_task(24, "", activate=False)
@@ -429,7 +429,7 @@ class TestTrainModel:
         self, db_session, make_trained_model
     ):
         old = make_trained_model(is_active=True)
-        db_session.add_all([self._metric(i) for i in range(40)])
+        db_session.add_all([self._metric(i) for i in range(240)])
         db_session.commit()
 
         tasks.train_model_task(24, "")
@@ -441,7 +441,7 @@ class TestTrainModel:
     def test_train_prunes_old_models(self, db_session, make_trained_model):
         for _ in range(tasks.MAX_STORED_MODELS + 2):
             make_trained_model(is_active=False)
-        db_session.add_all([self._metric(i) for i in range(40)])
+        db_session.add_all([self._metric(i) for i in range(240)])
         db_session.commit()
 
         tasks.train_model_task(24, "")
@@ -450,24 +450,24 @@ class TestTrainModel:
         assert db_session.query(TrainedModel).filter_by(is_active=True).count() == 1
 
     def test_train_uses_only_requested_period(self, db_session):
-        db_session.add_all([self._metric(i, total=60) for i in range(60)])
+        db_session.add_all([self._metric(i, total=360) for i in range(360)])
         db_session.commit()
 
-        result = tasks.train_model_task(0.75, "")  # last 45 minutes
+        result = tasks.train_model_task(2, "")  # last two hours
 
         assert result["status"] == "success"
         model = db_session.query(TrainedModel).first()
-        assert tasks.MIN_TRAINING_POINTS <= model.points_count <= 45
+        assert tasks.MIN_TRAINING_POINTS <= model.points_count <= 240
 
     def test_train_excludes_known_anomalies(self, db_session):
-        # 60 points, one per minute. known_anomaly_mask drops +-5 minutes around the
-        # anomaly (about 9-11 points); use plenty of points so what is left stays
+        # 360 points, two per minute. known_anomaly_mask drops +-5 minutes around the
+        # anomaly (about 21 points); use plenty of points so what is left stays
         # above MIN_TRAINING_POINTS regardless of boundary rounding.
-        metrics = [self._metric(i, total=60) for i in range(60)]
+        metrics = [self._metric(i, total=360) for i in range(360)]
         db_session.add_all(metrics)
         db_session.commit()
 
-        middle = metrics[30]
+        middle = metrics[180]
         db_session.add(
             Anomaly(
                 metric_id=middle.id,
@@ -485,13 +485,13 @@ class TestTrainModel:
 
         assert result["status"] == "success"
         model = db_session.query(TrainedModel).first()
-        assert 47 <= model.points_count <= 51
+        assert 339 <= model.points_count <= 340
 
     def test_empty_note_saved_as_none(
         self,
         db_session,
     ):
-        db_session.add_all([self._metric(i, total=35) for i in range(35)])
+        db_session.add_all([self._metric(i, total=235) for i in range(235)])
         db_session.commit()
 
         tasks.train_model_task(24, "   ")
@@ -505,11 +505,11 @@ class TestTrainModel:
         monkeypatch,
         db_session,
     ):
-        db_session.add_all([self._metric(i, total=35) for i in range(35)])
+        db_session.add_all([self._metric(i, total=235) for i in range(235)])
         db_session.commit()
 
         def fail(*args, **kwargs):
-            raise RuntimeError("skops error")
+            raise RuntimeError("serialization error")
 
         monkeypatch.setattr(tasks, "dump_model", fail)
 

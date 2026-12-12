@@ -57,6 +57,17 @@ class Metric(Base):
     __table_args__ = (Index("idx_metrics_device_timestamp", "device", "timestamp"),)
 
 
+class DeviceProfile(Base):
+    """One auto profile per device history. A null profile records a sparse week."""
+
+    __tablename__ = "device_profiles"
+    first_metric_id: Mapped[int] = mapped_column(
+        ForeignKey("metrics.id", ondelete="CASCADE"), primary_key=True
+    )
+    training_day: Mapped[int]
+    profile: Mapped[bytes | None] = mapped_column(LargeBinary)
+
+
 class Anomaly(Base):
     __tablename__ = "anomalies"
 
@@ -67,6 +78,7 @@ class Anomaly(Base):
     timestamp: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )
+    last_hit_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     reason: Mapped[str]
     score: Mapped[float]
     device: Mapped[str]

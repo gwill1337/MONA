@@ -3,22 +3,17 @@
 import logging
 import math
 import os
-from collections import defaultdict
 from datetime import UTC, datetime, timedelta
+from itertools import groupby
 
 import httpx2
 import numpy as np
 from sqlalchemy import select
 
 from mona_core import model_registry
-from mona_core.anomaly_core import (
-    dump_model,
-    fit_detector,
-    hourly_cpu_history,
-    known_anomaly_mask,
-    to_epoch,
-    training_blocks,
-)
+from mona_core.anomaly_core import TICK, as_utc, fill, grid, known_anomaly_mask
+from mona_core.boosting import MIN_POINTS as MIN_TRAINING_POINTS
+from mona_core.boosting import WEEK, dump_model, fit_profile
 from mona_core.celery_conf import app
 from mona_core.db import Anomaly, Device, Metric, SessionLocal, TrainedModel
 
@@ -30,7 +25,7 @@ PROMETHEUS_URL = os.getenv(
 ).rstrip("/")
 
 MAX_STORED_MODELS = 10
-MIN_TRAINING_POINTS = 30
+
 PROMETHEUS_TIMEOUT_SECONDS = 5.0
 
 
@@ -173,10 +168,16 @@ def collect_and_save():
 
 @app.task(name="tasks.train_model_task", soft_time_limit=900, time_limit=960)
 def train_model_task(hours: float, note: str = "", activate: bool = True):
-    """Train a user Isolation Forest model on the requested historical period."""
+    """Train a pair of boosted detectors per device for a selected reference period."""
+    if not 1.5 <= hours <= 168:
+        return {
+            "status": "error",
+            "message": "Choose between 1.5 and 168 reference hours.",
+        }
     db = SessionLocal()
     try:
-        since = datetime.now(UTC) - timedelta(hours=hours)
+        end = datetime.now(UTC)
+        since = end - timedelta(hours=hours)
         rows = db.execute(
             select(
                 Metric.device,
@@ -184,61 +185,62 @@ def train_model_task(hours: float, note: str = "", activate: bool = True):
                 Metric.cpu,
                 Metric.ram,
             )
-            .where(Metric.timestamp >= since, Metric.device.is_not(None))
-            .order_by(Metric.timestamp)
-        ).all()
-
-        by_device: dict[str, list] = defaultdict(list)
-        for row in rows:
-            by_device[row.device].append(row)
-
-        profiles = (
-            hourly_cpu_history(db, list(by_device), since, rows[-1].timestamp)
-            if rows
-            else {}
-        )
-        blocks: list[np.ndarray] = []
-        trained_devices: list[str] = []
-        period_bounds: list[tuple[datetime, datetime]] = []
-        excluded_points = 0
-        largest_device_sample = 0
-
-        for device_name, device_rows in by_device.items():
-            stamps = [row.timestamp for row in device_rows]
-            ts = to_epoch(stamps)
-            cpu = np.asarray([row.cpu for row in device_rows], dtype=float)
-            ram = np.asarray([row.ram for row in device_rows], dtype=float)
-
-            anomaly_times = db.scalars(
-                select(Anomaly.timestamp).where(Anomaly.device == device_name)
-            ).all()
-            excluded = known_anomaly_mask(ts, cpu, ram, anomaly_times)
-            excluded_points += int(excluded.sum())
-
-            features, used = training_blocks(
-                ts, cpu, ram, ~excluded, profiles.get(device_name, {})
+            .where(
+                Metric.timestamp >= since,
+                Metric.timestamp < end,
+                Metric.device.is_not(None),
             )
-            largest_device_sample = max(largest_device_sample, len(features))
-            if len(features) >= MIN_TRAINING_POINTS:
-                blocks.append(features)
-                trained_devices.append(device_name)
-                period_bounds.append((stamps[used[0]], stamps[used[-1]]))
+            .order_by(Metric.device, Metric.timestamp, Metric.id)
+            .execution_options(yield_per=2048)
+        )
 
-        n_points = sum(len(block) for block in blocks)
-        if not blocks:
+        profiles = {}
+        period_bounds: list[tuple[datetime, datetime]] = []
+        excluded_points = largest_device_sample = n_points = 0
+        for device_name, group in groupby(rows, key=lambda r: r.device):
+            device_rows = list(group)
+            origin = as_utc(device_rows[0].timestamp).timestamp()
+            size = min(
+                WEEK,
+                round((as_utc(device_rows[-1].timestamp).timestamp() - origin) / TICK)
+                + 1,
+            )
+            data, valid, sources = grid(device_rows, origin, size)
+            anomaly_times = db.scalars(
+                select(Anomaly.timestamp).where(
+                    Anomaly.device == device_name,
+                    Anomaly.timestamp >= since - timedelta(minutes=5),
+                )
+            ).all()
+            excluded = known_anomaly_mask(
+                origin + np.arange(size) * TICK, data[:, 0], data[:, 1], anomaly_times
+            )
+            excluded_points += int((valid & excluded).sum())
+            valid &= ~excluded
+            used = np.flatnonzero(valid)
+            largest_device_sample = max(largest_device_sample, len(used))
+            if len(used) < MIN_TRAINING_POINTS:
+                continue
+            profile = fit_profile(fill(data, valid), valid, origin)
+            if profile is None:
+                continue
+            profiles[device_name] = profile
+            period_bounds.append(
+                (sources[used[0]].timestamp, sources[used[-1]].timestamp)
+            )
+            n_points += len(used)
+        if not profiles:
             return {
                 "status": "error",
                 "message": (
                     f"Not enough clean data for training (found {largest_device_sample} points "
-                    f"at most on a single device; minimum {MIN_TRAINING_POINTS} per device)"
+                    f"at most on a single device; minimum {MIN_TRAINING_POINTS} per device and 60 sufficiently complete one-hour windows)"
                 ),
             }
 
-        model, scaler = fit_detector(np.vstack(blocks))
-
         record = TrainedModel(
-            model_data=dump_model(model, scaler),
-            trained_devices=trained_devices,
+            model_data=dump_model(profiles),
+            trained_devices=list(profiles),
             trained_by=model_registry.USER,
             points_count=n_points,
             period_from=min(start for start, _ in period_bounds),
@@ -259,7 +261,7 @@ def train_model_task(hours: float, note: str = "", activate: bool = True):
             "status": "success",
             "message": (
                 f"Model trained on {n_points} clean points over the last {hours} h "
-                f"({len(blocks)} device(s)); excluded {excluded_points} points "
+                f"({len(profiles)} device(s)); excluded {excluded_points} points "
                 "around known anomalies."
                 + ("" if activate else " Saved, not activated.")
             ),
