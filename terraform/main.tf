@@ -202,26 +202,6 @@ resource "helm_release" "mona_app" {
   }
 
   set {
-    name  = "celeryWorker.env.WINDOW"
-    value = var.window
-  }
-
-  set {
-    name  = "celeryWorker.env.MIN_POINTS"
-    value = var.min_points
-  }
-
-  set {
-    name  = "celeryWorker.env.CONTAMINATION"
-    value = var.contamination
-  }
-
-  set {
-    name  = "celeryWorker.env.SCORE_THRESHOLD"
-    value = var.score_threshold
-  }
-
-  set {
     name  = "fastapi.env.MAX_ATTEMPTS"
     value = var.max_attempts
   }

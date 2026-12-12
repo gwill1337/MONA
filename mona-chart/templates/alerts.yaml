@@ -55,7 +55,7 @@ spec:
               AI detected an anomaly on device
               {{ "{{" }} $labels.device {{ "}}" }}
             description: >
-              Isolation Forest model detected deviation from the norm.
+              MONA detected an episode of CPU or RAM pressure.
               Reason: {{ "{{" }} $labels.reason {{ "}}" }}
         # - alert: TestAlertAlwaysFiring
         #   expr: vector(1)

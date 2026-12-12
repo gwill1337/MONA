@@ -12,7 +12,7 @@
   <img alt="Tech stack: Python, FastAPI, React, TypeScript, Tailwind, PostgreSQL, Redis, Docker, Kubernetes, Terraform, Prometheus, Grafana" src="https://skillicons.dev/icons?i=py,fastapi,react,ts,tailwind,postgres,redis,docker,kubernetes,terraform,prometheus,grafana&perline=12">
 </p>
 
-<h3 align="center">Open-source & self-hosted monitoring platform with ML anomaly detection: Prometheus and node-exporter metrics, Isolation Forest, Kubernetes or Docker Compose, and an MCP server for AI agents</h3>
+<h3 align="center">Open-source & self-hosted monitoring platform with ML anomaly detection: Prometheus and node-exporter metrics, Shape and Adaptive GB, Kubernetes or Docker Compose, and an MCP server for AI agents</h3>
 
 <p align="center">
   <a href="https://mona-eliseyar.vercel.app/">Website</a> ·
@@ -28,7 +28,7 @@
 
 ## About
 
-MONA is an open-source, self-hosted monitoring and AIOps platform. It collects CPU and RAM from your machines through Prometheus and [node-exporter](https://github.com/prometheus/node_exporter), finds anomalies with an Isolation Forest model (scikit-learn) and shows them in a web UI. A built-in [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server gives LLMs and agents the same data: devices, metrics, anomalies, health checks and model training.
+MONA is an open-source, self-hosted monitoring and AIOps platform. It collects CPU and RAM from your machines through Prometheus and [node-exporter](https://github.com/prometheus/node_exporter), detects unusual resource pressure with Shape, Cycle 9 and per-device gradient boosting and shows them in a web UI. A built-in [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server gives LLMs and agents the same data: devices, metrics, anomalies, health checks and model training.
 
 It runs on Kubernetes (kind, Terraform, Helm) or Docker Compose. Backend: FastAPI, Celery, Redis, PostgreSQL. Frontend: React, Tailwind v4, TypeScript. MIT license.
 
@@ -162,7 +162,7 @@ Devices can be set in `values.yaml`, `terraform.tfvars` or `.env` (good for bulk
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | License | MIT | GPL-3.0<sup>1</sup> | Apache-2.0 | AGPL-3.0 | AGPL-3.0 | Enterprise license<sup>2</sup> | Proprietary SaaS |
 | Built-in ML anomaly detection | ✅ | ✅ | ❌ | 🟨<sup>3</sup> | 🟨<sup>4</sup> | ✅ | ✅ |
-| Detection method | Isolation Forest, CPU and RAM together | k-means per metric, all 18 models must agree | Hand-written rules | Forecast, DBSCAN/MAD | STL, baselines | Z-score, MAD, Prophet... | Proprietary |
+| Detection method | Shape and Cycle 9, then per-device gradient boosting | k-means per metric, all 18 models must agree | Hand-written rules | Forecast, DBSCAN/MAD | STL, baselines | Z-score, MAD, Prophet... | Proprietary |
 | Data source | node-exporter via Prometheus | Netdata Agent | Exporters | Data sources | Zabbix agent, SNMP... | VictoriaMetrics | Datadog Agent |
 | Official MCP server | ✅ built in | ✅ built into the Agent | ✅ prometheus-mcp<sup>5</sup> | ✅ mcp-grafana | ✅ Zabbix MCP server<sup>6</sup> | ✅ mcp-vmanomaly | ✅ remote server |
 | Metric scope | CPU, RAM | Wide | Wide | Wide | Wide | Wide | Wide |
@@ -175,7 +175,7 @@ Devices can be set in `values.yaml`, `terraform.tfvars` or `.env` (good for bulk
 <sup>5</sup> `prometheus/prometheus-mcp` lives in the Prometheus GitHub org and is still 0.x.
 <sup>6</sup> Documented for Zabbix 8.0.
 
-**MONA fits** if you already run node-exporter and Prometheus, want a per-device model that retrains automatically, or a stored model you can switch, and prefer a permissive MIT license.
+**MONA fits** if you already run node-exporter and Prometheus, want a per-device model that learns automatically after a week, or a stored model you can switch, and prefer a permissive MIT license.
 
 **Netdata, Zabbix or Datadog fit** if you need many more metrics than CPU and RAM. Netdata also needs no setup for ML and collects every metric every second.
 
@@ -183,33 +183,24 @@ Devices can be set in `values.yaml`, `terraform.tfvars` or `.env` (good for bulk
 
 ## How anomaly detection works
 
-1. **Collect.** Celery saves a measurement when Prometheus reports the device up and supplies both CPU and RAM at the same evaluation time. A measured zero is a valid value.
-2. **Features.** Each point carries CPU, RAM and their changes over one and five samples. A gap exceeding 1.5 times the device series' median sampling interval, capped at 90 seconds, starts a new series for calculating changes.
-   Auto mode and newly trained models adjust CPU against the median of the device's hourly averages for the same UTC hour on the previous seven days. The adjustment starts after two matching days. RAM features estimate growth over 30 minutes and two hours of contiguous samples. Previously saved six-feature models keep their original inputs.
-3. **Check.** Every 30 seconds the detector scores the points from the last 5 minutes with an Isolation Forest model.
-4. **Filter.** Training excludes known-anomaly windows; recorded zeros remain measurements. MONA saves each qualifying anomaly once, subject to the score threshold and anomaly reason filters.
-5. **Explain.** Each anomaly is stored with its score and a reason:
+MONA checks CPU and RAM every 30 seconds. The collector saves both measurements together when Prometheus reports the device up. A measured zero is valid. Missing slots keep a separate validity mask and cannot open an episode.
 
-| Reason | Condition |
-|---|---|
-| High usage | CPU or RAM above 85% |
-| Sudden change | CPU change above 20% or RAM above 15% between two samples |
-| Change over 5 samples | CPU above 30% or RAM above 20% |
-| Seasonal CPU deviation | CPU at least 15 percentage points above its expected hourly level |
-| Rising RAM | Estimated increase of at least 4 percentage points over 30 minutes or 8 over two hours |
-| Combined | No individual reason and CPU or RAM at least 80% |
-
-### Auto and Manual modes
-
-| | Auto | Manual |
+| Automatic mode | CPU | RAM |
 |---|---|---|
-| Training data | Last `WINDOW` points per device (500 by default, at least `MIN_POINTS` = 30 clean) | A time range you choose, all devices together (at least 30 clean points) |
-| Model storage | Not stored, retrained before each detection | Stored with its scaler, the 10 newest are kept (the active one is never removed) |
-| When used | Default | While a model is active. If it can't be loaded, MONA falls back to Auto |
+| First seven days | Shape + Texture checks sustained pressure, noisy saturation, gradual climbs and rebounds. A brief spike alone is insufficient. | Cycle 9 checks held steps and a bundled trend model. It requires distributed growth or a five-minute mean of at least 95.5%. |
+| After seven completed days | Adaptive GB checks multiple windows for persistent or unusual pressure. | Adaptive GB checks for distributed growth or a five-minute mean of at least 98%. |
 
-Training never uses the points being checked (last 5 minutes) or the area around known anomalies: 5 minutes before and after each, extended while CPU or RAM stays above 80%.
+**Local training.** The worker trains separate gradient boosting classifiers for each device and resource on the first completed week of retained history. It combines historical windows with simulated incidents on copies of those windows. High loads recurring on three or more days within 45 minutes of the same time of day are usually suppressed. The worker stores the profile in PostgreSQL and reuses it across restarts. If training fails or data is too sparse, installation rules continue and the worker retries on a later completed week, once per device day. A successful profile stays fixed while its first metric is retained.
 
-`CONTAMINATION = 0.05` means the model may flag up to 5% of points, even if nothing is wrong. `SCORE_THRESHOLD` and the 80% rule reduce these false positives. Model code: [ml.py](https://github.com/gwill1337/MONA/blob/main/mona_core/ml.py).
+**Episodes.** MONA records one opening when CPU or RAM triggers. Further signals up to 7.5 minutes apart belong to that episode. MONA adds distinct reasons and their five-minute averages as the episode develops. The v2 score is the highest triggering five-minute average at opening divided by 100. It measures pressure and does not estimate the probability of an incident.
+
+**Manual mode.** Select 1.5 to 168 recent hours (default 24). Training excludes recorded anomalies, five minutes on either side and contiguous high usage around them. Each device needs at least 179 readings and 60 overlapping one-hour windows with at least 90% coverage. Activating a manual model overrides automatic detection for the devices it covers. Other devices continue in automatic mode. MONA keeps the ten newest manual models and the active model.
+
+**Limitations.** Legitimate resource-intensive jobs can look like incidents. The stricter adaptive RAM checks can miss sudden jumps that stay below 98%. Use the surrounding metrics and workload context when reviewing an episode. The [detector](mona_core/detection.py) and [training code](mona_core/boosting.py) run locally.
+
+### Upgrading to MONA v2
+
+Stop the old workers and scheduler, back up PostgreSQL and run `alembic upgrade head` with the v2 code before starting the new services. The migration archives v1 manual models and leaves recorded metrics and anomalies in place. Train a new manual model if needed. The historical v1 scores have a different meaning. Remove the obsolete v1 detector settings listed in the [configuration guide](ConfigurationGuide.md).
 
 ## MCP server for AI agents
 
@@ -245,7 +236,7 @@ Main tools: `get_mona_health`, `get_device_metrics`, `get_mona_anomalies`, `trai
 | `get_mona_health` | Health of the MONA API, PostgreSQL, Redis and Prometheus |
 | `get_device_metrics` | Paginated CPU and RAM metrics of a device |
 | `get_mona_anomalies` | Anomalies, filtered by time range, device and score |
-| `train_anomaly_model` | Starts an async Isolation Forest training task |
+| `train_anomaly_model` | Trains CPU and RAM models per device in a background task |
 | `get_mona_devices` | Lists monitored devices |
 | `add_mona_device` | Adds a device (checks for duplicates) |
 | `remove_mona_device` | Removes a device by IP address |
@@ -275,7 +266,7 @@ flowchart LR
     API[FastAPI] -->|targets list| P
     P --> C["Celery worker<br/>collects every 30 s"]
     C --> DB[(PostgreSQL)]
-    C --> D["Anomaly detector<br/>Isolation Forest"]
+    C --> D["Anomaly detector<br/>Shape, Cycle 9 and Adaptive GB"]
     D --> DB
     DB --> API
     DB --> MCP["MCP server<br/>FastMCP"]

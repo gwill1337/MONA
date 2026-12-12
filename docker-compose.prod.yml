@@ -10,10 +10,6 @@ x-celery-env: &celery-env
   REDIS_URL: ${redis_url:-redis://redis:6379}
   PROMETHEUS_URL: ${prometheus_url:-http://prometheus:9090}
   EXPORTERS: ${EXPORTERS:-}
-  WINDOW: ${window:-500}
-  MIN_POINTS: ${min_points:-30}
-  CONTAMINATION: ${contamination:-0.05}
-  SCORE_THRESHOLD: ${score_threshold:--0.05}
 
 services:
   # ─── PostgreSQL ─────────────────────────────────────────────────────────

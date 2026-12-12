@@ -90,22 +90,6 @@ variable "external_prometheus_url" {
   default = ""
 }
 
-variable "window" {
-  type = number
-}
-
-variable "min_points" {
-  type = number
-}
-
-variable "contamination" {
-  type = number
-}
-
-variable "score_threshold" {
-  type = number
-}
-
 variable "max_attempts" {
   type = number
 }

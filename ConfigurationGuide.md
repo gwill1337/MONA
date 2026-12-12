@@ -107,18 +107,9 @@ docker compose -p mona-prod --env-file .env -f docker-compose.prod.yml up -d --b
 
 # Full configuration
 
+MONA v2 runs the hybrid detector automatically. Remove the v1 window, minimum point, contamination and score threshold settings. Run the Alembic upgrade before starting v2 workers. Saved v1 models are archived. See [detection and training](README.md#how-anomaly-detection-works).
+
 ## Configuration `terraform.tfvars`
-
-### ML settings
-
-```hcl
-window          = 500    # max number of points ML takes for one training
-min_points      = 30     # min number of points needed to start training
-contamination   = 0.05   # share of points ML treats as anomalies in one training (0.05 = 5%)
-score_threshold = -0.05  # filter for false positives (see below)
-```
-
-`score_threshold` works like this: -1 is the strongest anomaly, and values close to 0 are the weakest. A point is reported only if its score is below the threshold. Move the value closer to -1 to get fewer alerts. Move it closer to 0 to get more alerts, including weak ones.
 
 ### Limiter settings
 
@@ -223,15 +214,6 @@ POSTGRES_USER=myuser
 POSTGRES_PASSWORD=changeme
 POSTGRES_DB=mydb
 POSTGRES_PORT=5432
-```
-
-### ML settings
-
-```env
-window=500
-min_points=30
-contamination=0.05
-score_threshold=-0.05
 ```
 
 ### Limiter settings

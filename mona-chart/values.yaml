@@ -167,10 +167,6 @@ celeryWorker:
   automountServiceAccountToken: false
   env:
     LOG_LEVEL: INFO
-    WINDOW: 500
-    MIN_POINTS: 30
-    CONTAMINATION: 0.05
-    SCORE_THRESHOLD: -0.05
     EXPORTERS: ""
   podSecurityContext:
     runAsNonRoot: true

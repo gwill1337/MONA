@@ -1,11 +1,5 @@
 # use this as an example for terraform.tfvars 
 
-# ML settings.
-window = 500
-min_points = 30
-contamination = 0.05
-score_threshold = -0.05
-
 # Limiter settings.
 max_attempts = 5
 lockout_seconds = 300
