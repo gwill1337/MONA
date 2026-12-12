@@ -11,12 +11,15 @@ from sqlalchemy.sql import FromClause
 
 from mona_core.anomaly_core import (
     ANOMALY_EXCLUSION_AFTER_MINUTES,
+    FEATURE_COUNT,
     MAX_TRAINING_GAP_SECONDS,
     as_utc,
     build_features_segmented,
     fit_detector,
+    hourly_cpu_history,
     known_anomaly_mask,
     load_model,
+    seasonal_cpu_level,
     to_epoch,
     training_blocks,
 )
@@ -164,6 +167,7 @@ def _score_device(
     user_detector,
     trained_devices: set[str],
     known_times: list[datetime],
+    hourly_cpu: dict[int, float] | None = None,
 ) -> tuple[str, list[dict]] | None:
     """Run anomaly detection on one device's metric series; None if skipped."""
     if len(rows) < settings.min_points:
@@ -178,7 +182,15 @@ def _score_device(
     ts = to_epoch(row.timestamp for row in rows)
     cpu = np.asarray([row.cpu for row in rows], dtype=float)
     ram = np.asarray([row.ram for row in rows], dtype=float)
-    features = build_features_segmented(ts, cpu, ram)
+    profile = hourly_cpu or {}
+    uses_original_features = (
+        user_detector is not None
+        and device in trained_devices
+        and getattr(user_detector[1], "n_features_in_", None) == FEATURE_COUNT
+    )
+    features = build_features_segmented(
+        ts, cpu, ram, None if uses_original_features else profile
+    )
 
     recent_mask = ts >= cutoff_new
     recent_indices = np.flatnonzero(recent_mask).tolist()
@@ -195,7 +207,7 @@ def _score_device(
         excluded = known_anomaly_mask(ts, cpu, ram, known_times)
         excluded_count = int((excluded & ~recent_mask).sum())
 
-        x_train, _ = training_blocks(ts, cpu, ram, ~recent_mask & ~excluded)
+        x_train, _ = training_blocks(ts, cpu, ram, ~recent_mask & ~excluded, profile)
         train_count = len(x_train)
         if train_count < settings.min_points:
             logger.debug(
@@ -235,6 +247,19 @@ def _score_device(
         reason = _describe_reason(
             row.cpu, row.ram, *(float(v) for v in features[index, 2:6])
         )
+        if not uses_original_features:
+            rise_30m, rise_2h = features[index, 6:]
+            if rise_30m >= 4 or rise_2h >= 8:
+                trend = (
+                    f"rising RAM (30 min: {rise_30m:+.1f} pp, 2 h: {rise_2h:+.1f} pp)"
+                )
+                reason = f"{reason}, {trend}" if reason else trend
+            if profile and reason is None and features[index, 0] >= 65:
+                expected = seasonal_cpu_level(int(ts[index] // 3600), profile)
+                if expected is not None:
+                    reason = (
+                        f"CPU above seasonal level ({row.cpu:.1f}% vs {expected:.1f}%)"
+                    )
         if reason is None:
             if row.cpu < WEAK_COMBINED_LIMIT and row.ram < WEAK_COMBINED_LIMIT:
                 continue
@@ -279,6 +304,22 @@ def _detect_chunk(
     }
     known_by_device = _fetch_known_anomalies(db, history_starts)
 
+    active = {
+        device: rows
+        for device, rows in by_device.items()
+        if rows and as_utc(rows[-1].timestamp).timestamp() >= cutoff_new
+    }
+    profiles = (
+        hourly_cpu_history(
+            db,
+            list(active),
+            min(rows[0].timestamp for rows in active.values()),
+            max(rows[-1].timestamp for rows in active.values()),
+        )
+        if active
+        else {}
+    )
+
     modes: set[str] = set()
     candidates: list[dict] = []
     devices_checked = 0
@@ -294,6 +335,7 @@ def _detect_chunk(
             user_detector,
             trained_set,
             known_by_device.get(device, []),
+            profiles.get(device),
         )
         if scored is None:
             continue

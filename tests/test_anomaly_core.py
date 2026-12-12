@@ -15,6 +15,7 @@ from mona_core.anomaly_core import (
     build_features_segmented,
     dump_model,
     fit_detector,
+    hourly_cpu_history,
     known_anomaly_mask,
     load_active_model,
     load_model,
@@ -22,6 +23,7 @@ from mona_core.anomaly_core import (
     to_epoch,
     training_blocks,
 )
+from mona_core.db import Metric
 
 T0 = 1_700_000_000.0  # integer epoch: keeps float arithmetic exact in the tests
 
@@ -413,3 +415,54 @@ class TestLoadActiveModel:
         make_trained_model(model_data=trained_model_bytes, trained_by="auto")
 
         assert load_active_model(db_session) == (None, None)
+
+
+def test_seasonal_cpu_uses_prior_matching_hour_per_device(db_session):
+    start = datetime(2025, 1, 9, 8, tzinfo=UTC)
+    for day, first, second in [(1, 60, 80), (2, 90, 90), (0, 2, 2), (8, 1, 1)]:
+        for minute, level in [(0, first), (30, second)]:
+            db_session.add(
+                Metric(
+                    device="a",
+                    timestamp=start - timedelta(days=day) + timedelta(minutes=minute),
+                    cpu=level,
+                    ram=50,
+                )
+            )
+        db_session.add(
+            Metric(
+                device="a",
+                timestamp=start - timedelta(days=day, hours=1),
+                cpu=1,
+                ram=50,
+            )
+        )
+        db_session.add(
+            Metric(device="b", timestamp=start - timedelta(days=day), cpu=1, ram=50)
+        )
+    db_session.flush()
+    profiles = hourly_cpu_history(db_session, ["a"], start, start)
+    assert set(profiles) == {"a"}
+    ts = start.timestamp() + np.arange(3) * 30
+    cpu = np.array([80.0, 80.0, 98.0])
+    features = build_features_segmented(ts, cpu, cpu, profiles["a"])
+    assert features[:, 0].tolist() == [50.0, 50.0, 68.0]
+    # One prior day and the scoring day cannot supply two historical days.
+    hour = int(ts[0] // 3600)
+    cold = build_features_segmented(ts, cpu, cpu, {hour - 24: 70.0, hour: 90.0})
+    assert np.array_equal(cold[:, 0], cpu)
+
+
+def test_ram_growth_windows_are_causal_and_reset_at_gaps():
+    ts = np.arange(241) * 30.0
+    ram = 40 + ts * 8 / 3600
+    features = build_features_segmented(ts, ram, ram, {})
+    assert np.allclose(features[-1, 6:], [4.0, 16.0])
+    assert np.allclose(features[60, 6:], [4.0, 0.0])
+    extended = build_features_segmented(
+        np.r_[ts, ts[-1] + 200], np.r_[ram, 0], np.r_[ram, 0], {}
+    )
+    assert np.array_equal(extended[:-1], features)
+    assert not extended[-1, 6:].any()
+    training, _ = training_blocks(ts, ram, ram, np.ones(len(ts), bool), {})
+    assert np.array_equal(features, training)

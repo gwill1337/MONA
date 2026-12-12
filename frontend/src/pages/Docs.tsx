@@ -207,7 +207,7 @@ const THRESHOLDS = [
         A flagged point must score below −0.05, and lower means more unusual.
         Borderline points that only just crossed the line are discarded. The score
         is internal to the model: it is not a percentage, a probability or a
-        severity.
+        score.
       </>
     ),
   },

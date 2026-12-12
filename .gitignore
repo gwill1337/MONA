@@ -32,6 +32,8 @@ kube_prom_values.txt
 loki_stack_matches.txt
 loki_stack_values.txt
 
+benchmarks/
+
 # Python
 __pycache__/
 *.py[cod]

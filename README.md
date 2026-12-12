@@ -131,6 +131,7 @@ The links below are available after setup.
 * TaskStatus[Get]: `localhost:30080/api/v1/task-status/{task_id}`
 * Anomalies[Get]: `localhost:30080/api/v1/anomalies`
 * Metrics[Get]: `localhost:30080/api/v1/db-metrics`
+  To fetch the next page, pass both `next_cursor` as `before` and `next_cursor_id` as `before_id`. Both are null on the last page.
 
 #### Authentication:
 * Login[Post]: `localhost:30080/api/v1/auth/login`
@@ -182,10 +183,11 @@ Devices can be set in `values.yaml`, `terraform.tfvars` or `.env` (good for bulk
 
 ## How anomaly detection works
 
-1. **Collect.** Every 30 seconds Celery asks Prometheus for CPU and RAM of each active device and saves a point to PostgreSQL. If there is no data (device offline), MONA saves `0.0`.
-2. **Features.** Each point has 6 features: CPU, RAM, and the change of both since the previous sample (`d1`) and over the last 5 samples (`d5`, about 2.5 minutes). Deltas are not calculated across gaps longer than 90 seconds or across an offline/online switch.
+1. **Collect.** Celery saves a measurement when Prometheus reports the device up and supplies both CPU and RAM at the same evaluation time. A measured zero is a valid value.
+2. **Features.** Each point carries CPU, RAM and their changes over one and five samples. A gap exceeding 1.5 times the device series' median sampling interval, capped at 90 seconds, starts a new series for calculating changes.
+   Auto mode and newly trained models adjust CPU against the median of the device's hourly averages for the same UTC hour on the previous seven days. The adjustment starts after two matching days. RAM features estimate growth over 30 minutes and two hours of contiguous samples. Previously saved six-feature models keep their original inputs.
 3. **Check.** Every 30 seconds the detector scores the points from the last 5 minutes with an Isolation Forest model.
-4. **Filter.** A point is saved as an anomaly only if its score is below `SCORE_THRESHOLD` (-0.05), CPU and RAM are not both zero, it is not a weak combined anomaly (both below 80%), and it was not saved before.
+4. **Filter.** Training excludes known-anomaly windows; recorded zeros remain measurements. MONA saves each qualifying anomaly once, subject to the score threshold and anomaly reason filters.
 5. **Explain.** Each anomaly is stored with its score and a reason:
 
 | Reason | Condition |
@@ -193,7 +195,9 @@ Devices can be set in `values.yaml`, `terraform.tfvars` or `.env` (good for bulk
 | High usage | CPU or RAM above 85% |
 | Sudden change | CPU change above 20% or RAM above 15% between two samples |
 | Change over 5 samples | CPU above 30% or RAM above 20% |
-| Combined | none of the above stands out |
+| Seasonal CPU deviation | CPU at least 15 percentage points above its expected hourly level |
+| Rising RAM | Estimated increase of at least 4 percentage points over 30 minutes or 8 over two hours |
+| Combined | No individual reason and CPU or RAM at least 80% |
 
 ### Auto and Manual modes
 
@@ -310,7 +314,7 @@ Runs on every push and pull request: Gitleaks (secrets), Checkov (IaC), Terrafor
 
 **Do I need Kubernetes?** No. Docker Compose works, without Grafana, cluster Prometheus and Alertmanager.
 
-**What happens when a device goes offline?** MONA saves `0.0` for it. A point where both CPU and RAM are zero is never reported as an anomaly, and deltas restart after the gap.
+**What happens when a device goes offline?** Collection pauses for that device until Prometheus reports it up and returns both measurements again.
 
 **Can AI agents use MONA?** Yes, through the [MCP server](#mcp-server-for-ai-agents). Claude Code, Cursor and other MCP clients can read data and start training.
 

@@ -455,3 +455,31 @@ class TestDetectAnomalies:
 
         assert result["status"] == "error"
         assert "Server error" in result["error"]
+
+
+def test_auto_mode_distinguishes_expected_hourly_cpu_from_unexpected_rise():
+    rng = np.random.default_rng(17)
+    end = datetime(2025, 1, 9, 12, tzinfo=UTC)
+    rows = [
+        Metric(
+            id=i, device="a", timestamp=end - timedelta(seconds=30 * (499 - i)),
+            cpu=45 + rng.normal(), ram=50 + rng.normal(),
+        )
+        for i in range(500)
+    ]
+    rows[-1].cpu = 62.0
+    hour = int(end.timestamp() // 3600)
+    cutoff = (end - timedelta(minutes=5)).timestamp()
+    for noon_level in (62.0, 45.0):
+        profile = {
+            h - 24 * day: noon_level if h == hour else 45.0
+            for h in range(hour - 5, hour + 1)
+            for day in range(1, 4)
+        }
+        result = ml._score_device("a", rows, cutoff, None, set(), [], profile)
+        assert result is not None
+        alerts = [(alert["metric_id"], alert["reason"]) for alert in result[1]]
+        if noon_level == 62.0:
+            assert alerts == []
+        else:
+            assert alerts == [(499, "CPU above seasonal level (62.0% vs 45.0%)")]

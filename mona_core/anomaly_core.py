@@ -1,16 +1,18 @@
 """Shared feature engineering and training-data cleaning for MONA anomaly models."""
 
 from collections.abc import Iterable, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import numpy as np
 import skops.io as sio
 from sklearn.ensemble import IsolationForest
 from sklearn.preprocessing import StandardScaler
+from sqlalchemy import and_, extract, func, or_, select
 from sqlalchemy.orm import Session
 
 from mona_core import model_registry
 from mona_core.config import settings
+from mona_core.db import Metric
 
 ANOMALY_EXCLUSION_BEFORE_MINUTES = 5
 ANOMALY_EXCLUSION_AFTER_MINUTES = 5
@@ -79,15 +81,109 @@ def segment_bounds(
     return list(zip(starts.tolist(), ends.tolist(), strict=True))
 
 
+SEASONAL_DAYS = 7
+RAM_WINDOWS_SECONDS = (1800, 7200)
+
+
+def hourly_cpu_history(db: Session, devices: list[str], start: datetime, end: datetime):
+    """Return hourly means needed by a batch, indexed by device and UTC epoch hour."""
+    hour = func.floor(extract("epoch", Metric.timestamp) / 3600)
+    earliest = as_utc(start).replace(minute=0, second=0, microsecond=0)
+    latest = as_utc(end).replace(minute=0, second=0, microsecond=0)
+    # Restrict short scoring windows to the matching hours on previous days.
+    # Adjacent ranges overlap for long training windows and can be read together.
+    stop = latest + timedelta(hours=1)
+    if stop - earliest >= timedelta(days=1):
+        time_filter = and_(
+            Metric.timestamp >= earliest - timedelta(days=SEASONAL_DAYS),
+            Metric.timestamp < stop - timedelta(days=1),
+        )
+    else:
+        time_filter = or_(
+            *(
+                and_(
+                    Metric.timestamp >= earliest - timedelta(days=day),
+                    Metric.timestamp < stop - timedelta(days=day),
+                )
+                for day in range(1, SEASONAL_DAYS + 1)
+            )
+        )
+    stmt = (
+        select(Metric.device, hour, func.avg(Metric.cpu))
+        .where(Metric.device.in_(devices), time_filter)
+        .group_by(Metric.device, hour)
+    )
+    profiles: dict[str, dict[int, float]] = {}
+    for device, epoch_hour, mean in db.execute(stmt):
+        profiles.setdefault(device, {})[int(epoch_hour)] = float(mean)
+    return profiles
+
+
+def seasonal_cpu_level(hour: int, hourly_cpu: dict[int, float]) -> float | None:
+    prior = [
+        hourly_cpu[h]
+        for day in range(1, SEASONAL_DAYS + 1)
+        if (h := hour - 24 * day) in hourly_cpu
+    ]
+    return float(np.median(prior)) if len(prior) >= 2 else None
+
+
+def history_features(
+    ts: np.ndarray,
+    cpu: np.ndarray,
+    ram: np.ndarray,
+    hourly_cpu: dict[int, float] | None,
+) -> np.ndarray:
+    """Build model inputs for a contiguous series using only past observations."""
+    features = build_features(cpu, ram)
+    if hourly_cpu is None:
+        return features  # Stored six-feature model.
+    if hourly_cpu:
+        hours = (ts // 3600).astype(int)
+        unique_hours, positions = np.unique(hours, return_inverse=True)
+        offsets = np.zeros(len(unique_hours))
+        for index, hour in enumerate(unique_hours):
+            expected = seasonal_cpu_level(int(hour), hourly_cpu)
+            if expected is not None:
+                offsets[index] = 50 - expected
+        features[:, 0] += offsets[positions]
+
+    # Twice the difference between the newer and older half-window means
+    # estimates total percentage-point growth for a linear trend.
+    cumulative = np.r_[0.0, np.cumsum(ram)]
+    stop = np.arange(1, len(ts) + 1)
+    trends = []
+    for seconds in RAM_WINDOWS_SECONDS:
+        start = np.searchsorted(ts, ts - seconds, side="right")
+        middle = np.searchsorted(ts, ts - seconds / 2, side="right")
+        ready = (ts - ts[0] >= seconds) & (middle > start) & (stop > middle)
+        trend = np.zeros(len(ts))
+        lo, mid, hi = start[ready], middle[ready], stop[ready]
+        trend[ready] = 2 * (
+            (cumulative[hi] - cumulative[mid]) / (hi - mid)
+            - (cumulative[mid] - cumulative[lo]) / (mid - lo)
+        )
+        trends.append(trend)
+    return np.column_stack((features, *trends))
+
+
 def build_features_segmented(
     ts: np.ndarray,
     cpu: np.ndarray,
     ram: np.ndarray,
+    hourly_cpu: dict[int, float] | None = None,
 ) -> np.ndarray:
     """Build features for every row without deltas crossing time gaps."""
-    features = np.empty((len(ts), FEATURE_COUNT), dtype=float)
+    width = (
+        FEATURE_COUNT
+        if hourly_cpu is None
+        else FEATURE_COUNT + len(RAM_WINDOWS_SECONDS)
+    )
+    features = np.empty((len(ts), width), dtype=float)
     for start, end in segment_bounds(ts):
-        features[start:end] = build_features(cpu[start:end], ram[start:end])
+        features[start:end] = history_features(
+            ts[start:end], cpu[start:end], ram[start:end], hourly_cpu
+        )
     return features
 
 
@@ -137,6 +233,7 @@ def training_blocks(
     cpu: np.ndarray,
     ram: np.ndarray,
     keep: np.ndarray,
+    hourly_cpu: dict[int, float] | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Build features from kept rows; return them with the source row indices."""
     blocks: list[np.ndarray] = []
@@ -144,11 +241,20 @@ def training_blocks(
     excluded = ~keep
     for start, end in segment_bounds(ts, excluded):
         if not excluded[start] and end - start >= MIN_BLOCK_POINTS:
-            blocks.append(build_features(cpu[start:end], ram[start:end]))
+            blocks.append(
+                history_features(
+                    ts[start:end], cpu[start:end], ram[start:end], hourly_cpu
+                )
+            )
             used.append(np.arange(start, end))
 
     if not blocks:
-        return np.empty((0, FEATURE_COUNT), dtype=float), np.empty(0, dtype=int)
+        width = (
+            FEATURE_COUNT
+            if hourly_cpu is None
+            else FEATURE_COUNT + len(RAM_WINDOWS_SECONDS)
+        )
+        return np.empty((0, width), dtype=float), np.empty(0, dtype=int)
     return np.vstack(blocks), np.concatenate(used)
 
 

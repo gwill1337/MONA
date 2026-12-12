@@ -14,6 +14,7 @@ from mona_core import model_registry
 from mona_core.anomaly_core import (
     dump_model,
     fit_detector,
+    hourly_cpu_history,
     known_anomaly_mask,
     to_epoch,
     training_blocks,
@@ -191,6 +192,11 @@ def train_model_task(hours: float, note: str = "", activate: bool = True):
         for row in rows:
             by_device[row.device].append(row)
 
+        profiles = (
+            hourly_cpu_history(db, list(by_device), since, rows[-1].timestamp)
+            if rows
+            else {}
+        )
         blocks: list[np.ndarray] = []
         trained_devices: list[str] = []
         period_bounds: list[tuple[datetime, datetime]] = []
@@ -209,7 +215,9 @@ def train_model_task(hours: float, note: str = "", activate: bool = True):
             excluded = known_anomaly_mask(ts, cpu, ram, anomaly_times)
             excluded_points += int(excluded.sum())
 
-            features, used = training_blocks(ts, cpu, ram, ~excluded)
+            features, used = training_blocks(
+                ts, cpu, ram, ~excluded, profiles.get(device_name, {})
+            )
             largest_device_sample = max(largest_device_sample, len(features))
             if len(features) >= MIN_TRAINING_POINTS:
                 blocks.append(features)
