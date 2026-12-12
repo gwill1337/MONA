@@ -164,8 +164,6 @@ export function AnomalyFeed({ anomalies, deviceColorMap }: {
     <div className="anomaly-scroll space-y-2 max-h-96 overflow-y-auto overscroll-contain pr-2">
       {sorted.map((a) => {
         const color = deviceColorMap[a.device] ?? "#94a3b8";
-        const severity = a.score < -0.15 ? "high" : a.score < -0.05 ? "mid" : "low";
-        const sevColor = severity === "high" ? "#f87171" : severity === "mid" ? "#fb923c" : "#facc15";
         return (
           <div
             key={a.id}
@@ -173,7 +171,7 @@ export function AnomalyFeed({ anomalies, deviceColorMap }: {
             style={{ borderColor: `${color}22` }}
           >
             <div className="flex items-start gap-2.5">
-              <AlertTriangle size={13} className="shrink-0 mt-0.5" style={{ color: sevColor }} />
+              <AlertTriangle size={13} className="shrink-0 mt-0.5" style={{ color: "#fb923c" }} />
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2 mb-0.5 flex-wrap">
                   <Link to={dashboardDeviceUrl([a.device])} state={{ showDashboard: true }}
@@ -186,7 +184,7 @@ export function AnomalyFeed({ anomalies, deviceColorMap }: {
                 <div className="flex items-center gap-3 mt-1.5 flex-wrap">
                   <span className="text-[10px] text-slate-500 font-mono">CPU {a.cpu.toFixed(1)}%</span>
                   <span className="text-[10px] text-slate-500 font-mono">RAM {a.ram.toFixed(1)}%</span>
-                  <span className="text-[10px] font-mono ml-auto" style={{ color: sevColor }}>
+                  <span className="text-[10px] font-mono ml-auto" style={{ color: "#fb923c" }}>
                     score {a.score.toFixed(4)}
                   </span>
                 </div>

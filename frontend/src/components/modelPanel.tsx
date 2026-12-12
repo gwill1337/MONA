@@ -17,7 +17,7 @@ type LastAction = "train" | "activate" | "delete";
 export function ModelPanel({ onTrained }: { onTrained: () => void }) {
     const [modelInfo, setModelInfo] = useState<ModelInfoResponse | null>(null);
     const [models, setModels] = useState<ModelItem[]>([]);
-    const [trainHours, setTrainHours] = useState("1");
+    const [trainHours, setTrainHours] = useState("24");
     const [trainNote, setTrainNote] = useState("");
     const [phase, setPhase] = useState<TrainPhase>({ kind: "idle" });
     const [lastAction, setLastAction] = useState<LastAction>("train");
@@ -127,6 +127,10 @@ export function ModelPanel({ onTrained }: { onTrained: () => void }) {
 
     const handleTrain = async () => {
         if (pollRef.current) return;
+        if (!(Number(trainHours) >= 1.5 && Number(trainHours) <= 168)) {
+            setPhase({ kind: "error", text: "Choose between 1.5 and 168 reference hours." });
+            return;
+        }
         setLastAction("train");
         const prevPoints = modelInfo?.status === "ok" ? modelInfo.model.points_count : 0;
         setPhase({ kind: "submitting" });
@@ -295,8 +299,8 @@ export function ModelPanel({ onTrained }: { onTrained: () => void }) {
                             : hasModel
                                 ? `Trained on ${modelInfo.model.points_count} pts · ${fmtDate(modelInfo.model.trained_at)}`
                                 : models.length > 0
-                                    ? `No active model · ${models.length} saved`
-                                    : "No manual model. Train on a clean period."}
+                                    ? `Auto detection · ${models.length} saved`
+                                    : "Shape + RAM pressure · per-device learning after 7 days"}
                     </p>
                 </div>
                 <ChevronDown size={14} className={`text-slate-500 transition-transform shrink-0 ${expanded ? "rotate-180" : ""}`} />
@@ -355,8 +359,8 @@ export function ModelPanel({ onTrained }: { onTrained: () => void }) {
                         <p className="text-xs text-slate-400 font-medium">Train on a clean (normal load) period:</p>
                         <div className="flex gap-2">
                             <div className="shrink-0">
-                                <label className="text-[10px] text-slate-500 uppercase tracking-widest block mb-1">Hours</label>
-                                <input type="number" value={trainHours} min="0.1" step="0.5" disabled={locked}
+                                <label className="text-[10px] text-slate-500 uppercase tracking-widest block mb-1">Reference hours (1.5–168)</label>
+                                <input type="number" value={trainHours} min="1.5" max="168" step="0.5" disabled={locked}
                                     onChange={(e) => setTrainHours(e.target.value)}
                                     className="w-20 bg-slate-800/70 border border-slate-700/70 text-white rounded-lg px-2 py-1.5 text-xs font-mono focus:outline-none focus:border-gray-400/50 disabled:opacity-40" />
                             </div>

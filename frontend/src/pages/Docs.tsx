@@ -101,128 +101,23 @@ const EXPORTERS = [
 // ─── ML data ─────────────────────────────────────────────────────────────────
 
 const POINT_PATH = [
-  {
-    title: "Collect",
-    body: (
-      <>
-        Celery beat schedules a task. A Celery worker reads CPU and RAM for every
-        device from Prometheus and stores them in the <Code>metrics</Code> table.
-        Detection runs on a schedule, every 60 seconds by default.
-      </>
-    ),
-  },
-  {
-    title: "Build features",
-    body: (
-      <>
-        Each point carries CPU, RAM and how much both changed since the previous
-        point (deltas). Deltas let the model catch sudden jumps, not only high
-        values.
-      </>
-    ),
-  },
-  {
-    title: "Score",
-    body: (
-      <>
-        Isolation Forest isolates points with random splits. Unusual points need
-        fewer splits, so they get a lower score. The model flags about 5% of
-        points (<Code>CONTAMINATION = 0.05</Code>), even on a healthy machine.
-      </>
-    ),
-  },
-  {
-    title: "Filter",
-    body: (
-      <>
-        A flagged point survives only if its score is below{" "}
-        <Code>SCORE_THRESHOLD = -0.05</Code>, and a combined CPU and RAM anomaly
-        is dropped while both stay under 80%.
-      </>
-    ),
-  },
-  {
-    title: "Save",
-    body: (
-      <>
-        What is left goes to the <Code>anomalies</Code> table with the device,
-        values, reason and score, and is available on the dashboard and through
-        the API.
-      </>
-    ),
-  },
+  { title: "Collect", body: "Every 30 seconds MONA checks for CPU and RAM readings. Measured zeros count. Missing observations are tracked separately." },
+  { title: "Detect pressure", body: "Shape checks CPU plateaus, noise, gradual increases and rebounds. Cycle 9 combines a pretrained RAM model with a held-step rule and checks for high or steadily growing memory use." },
+  { title: "Learn daily patterns", body: "After seven days with sufficient coverage, MONA trains a separate pair of gradient boosting models for each device. Repeated workloads at the same time of day can suppress an alert." },
+  { title: "Group related hits", body: "CPU and RAM hits up to 7.5 minutes apart share an episode. The dashboard shows the opening readings and adds new reasons as the episode develops." },
 ];
 
 const MODE_ROWS = [
-  {
-    label: "Training data",
-    auto: "The most recent 50–500 points, a sliding window",
-    manual: "A time range you choose",
-  },
-  {
-    label: "Model storage",
-    auto: "Not stored, rebuilt in memory",
-    manual: "Saved in PostgreSQL with period, point count and a note",
-  },
-  {
-    label: "Retraining",
-    auto: "Before every detection, every 60 seconds by default",
-    manual: "Only when you run training again",
-  },
-  {
-    label: "Follows load changes",
-    auto: "Yes, the window moves with the current load",
-    manual: "No, it keeps judging by the period it learned",
-  },
-  {
-    label: "Watch out for",
-    auto: "A long problem fills the window and starts to look normal",
-    manual: "Needs retraining after workload changes",
-  },
-  {
-    label: "Use it when",
-    auto: "You are getting started or the load changes over time",
-    manual: "The load is regular and you can point at a healthy period",
-  },
+  { label: "Reference", auto: "The first seven days with enough data", manual: "Choose 1.5 to 168 hours of recent history" },
+  { label: "Storage", auto: "One profile per device in PostgreSQL", manual: "A saved set of per-device profiles with your note" },
+  { label: "Training", auto: "Once per device. Sparse histories retry daily.", manual: "Only when you request training" },
+  { label: "Coverage", auto: "Shape and Cycle 9 work while history accumulates", manual: "Devices without enough data stay in Auto" },
 ];
 
 const THRESHOLDS = [
-  {
-    key: "CONTAMINATION = 0.05",
-    title: "Share of points flagged",
-    body: (
-      <>
-        Isolation Forest is told to expect up to 5% outliers, so it flags that
-        share of points even when nothing is wrong. On its own this setting
-        produces false alarms. It is the raw output that the next two filters
-        clean up.
-      </>
-    ),
-  },
-  {
-    key: "SCORE_THRESHOLD = -0.05",
-    title: "Minimum strength",
-    body: (
-      <>
-        A flagged point must score below −0.05, and lower means more unusual.
-        Borderline points that only just crossed the line are discarded. The score
-        is internal to the model: it is not a percentage, a probability or a
-        score.
-      </>
-    ),
-  },
-  {
-    key: "CPU and RAM < 80%",
-    title: "Quiet machines",
-    body: (
-      <>
-        The model compares a point with the device’s own history, not with a
-        healthy level. On an idle host a jump from 3% to 25% CPU is statistically
-        rare but harmless. When both CPU and RAM stay under 80%, a combined
-        anomaly is ignored.
-      </>
-    ),
-  },
+  {key:"CPU",title:"Repeated evidence",body:"Shape needs two consecutive qualifying readings plus a pattern check. A brief CPU spike alone is insufficient."},
+  {key:"RAM",title:"Held pressure or growth",body:"A Cycle 9 hit needs a five-minute mean of at least 95.5% or growth across several blocks. The adaptive stage uses a 98% pressure gate or distributed growth."},
+  {key:"Daily recurrence",title:"Routine workloads",body:"Similar high usage within 45 minutes of the same time on at least three reference days can suppress alerts. Extreme pressure and growing memory use have exceptions."},
 ];
 
 // ─── Page ────────────────────────────────────────────────────────────────────
@@ -344,7 +239,7 @@ export default function Docs() {
                               later in the Admin panel.
                             </li>
                             <li>
-                              Optional: tune ML and rate limiter settings in{" "}
+                              Optional: tune rate limiter settings in{" "}
                               <Code>config.py</Code>.
                             </li>
                             <li>Deploy.</li>
@@ -704,7 +599,7 @@ export default function Docs() {
               <Section
                 id="ml"
                 title="How ML works"
-                lead="MONA looks for unusual CPU and RAM behavior with Isolation Forest from scikit-learn. The model does not know what bad looks like. It learns what is usual for your devices and flags points that do not fit."
+                lead="MONA checks CPU and RAM for sustained pressure from installation and learns the daily patterns of each device."
               >
                 <H3>The path of a data point</H3>
                 <ol className="relative ml-1 border-l border-slate-700/60">
@@ -739,7 +634,7 @@ export default function Docs() {
               <Section
                 id="modes"
                 title="Auto and Manual"
-                lead="Auto needs no setup and follows the current load. Manual lets you fix a reference period and keep the model."
+                lead="Auto needs no setup. Manual lets you choose a healthy reference period."
               >
                 <TableWrap minWidth="min-w-[640px]">
                   <thead>
@@ -763,8 +658,7 @@ export default function Docs() {
                 <H3>Training a model manually</H3>
                 <P>
                   Training is an admin action and runs in Celery, so the API
-                  answers right away. It needs at least 30 points in the chosen
-                  range. Without a stored model MONA works in Auto mode. The
+                  answers right away. Each device needs at least 179 usable readings and 60 overlapping one-hour windows with at least 90% coverage. Without a stored model MONA works in Auto mode. The
                   endpoints are listed in Swagger:
                 </P>
                 <ul className="flex flex-col gap-2 text-[15px] leading-7 text-slate-300">
@@ -789,7 +683,7 @@ export default function Docs() {
               <Section
                 id="thresholds"
                 title="Anomaly thresholds"
-                lead="Isolation Forest always flags a fixed share of points, even on a healthy machine. Three rules turn that raw output into something worth looking at."
+                lead="These checks help distinguish brief activity from resource pressure."
               >
                 <dl className="divide-y divide-slate-800 rounded-xl border border-slate-700/40">
                   {THRESHOLDS.map((t) => (
@@ -812,24 +706,10 @@ export default function Docs() {
                   ))}
                 </dl>
 
-                <H3>What counts as an anomaly</H3>
-                <P>
-                  A point the model flagged, whose score is below the threshold
-                  and which was not dropped by the 80% rule.
-                </P>
-                <P>
-                  Example: a quiet server idles at 3% CPU and 20% RAM. CPU jumps
-                  to 25% for a minute. The model finds it unusual, but both values
-                  are under 80%, so MONA drops it. If CPU reaches 95% while RAM
-                  climbs to 85% and the score is below −0.05, MONA saves it.
-                </P>
-
-                <Callout title="Unusual is not broken">
-                  An anomaly means the point differs from the learned pattern, not
-                  that something failed. The absence of anomalies does not prove a
-                  device is healthy either, so check that metrics are arriving.
-                  ML settings live in <Code>config.py</Code>; set them before you
-                  deploy.
+                <H3>Reading the score</H3>
+                <P>In v2 the score is the largest five-minute average among resources triggering at opening divided by 100. A score of 0.96 means 96% average utilization. Earlier scores use a different scale.</P>
+                <Callout title="Check the context">
+                  A scheduled job can resemble an incident. Check the surrounding readings and confirm that the device is still reporting.
                 </Callout>
               </Section>
 
