@@ -352,9 +352,18 @@ class TestTrainModel:
         result = tasks.train_model_task(24, "")
 
         assert result["status"] == "error"
-        assert "Not enough clean data" in result["message"]
-        assert "found 10 points" in result["message"]
+        assert result["message"] == (
+            "Not enough clean data for training. Found 10 points on a single device, "
+            "but at least 179 are required."
+        )
         assert db_session.query(TrainedModel).count() == 0
+
+    def test_training_gaps(self, db_session):
+        db_session.add_all(self._metric(i, total=200) for i in range(200) if not 90 <= i < 110)
+        db_session.commit()
+        message = tasks.train_model_task(24)["message"]
+        assert "but at least" not in message
+        assert "Too many gaps" in message
 
     def test_train_success(
         self,

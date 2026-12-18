@@ -230,13 +230,15 @@ def train_model_task(hours: float, note: str = "", activate: bool = True):
             )
             n_points += len(used)
         if not profiles:
-            return {
-                "status": "error",
-                "message": (
-                    f"Not enough clean data for training (found {largest_device_sample} points "
-                    f"at most on a single device; minimum {MIN_TRAINING_POINTS} per device and 60 sufficiently complete one-hour windows)"
-                ),
-            }
+            if largest_device_sample < MIN_TRAINING_POINTS:
+                message = (
+                    "Not enough clean data for training. "
+                    f"Found {largest_device_sample} points on a single device, "
+                    f"but at least {MIN_TRAINING_POINTS} are required."
+                )
+            else:
+                message = "Too many gaps in the training data. Choose a longer period."
+            return {"status": "error", "message": message}
 
         record = TrainedModel(
             model_data=dump_model(profiles),
