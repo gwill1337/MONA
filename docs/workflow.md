@@ -39,9 +39,18 @@ root before and after changing detection logic.
 uv run --no-sync python -m benchmarks.run
 ```
 
-The runner checks five fixed scenarios and prints median timings. Evaluate
-quality separately on held-out data. Use a fixed random seed for synthetic
-inputs or document the source of an anonymized sample.
+The default suite checks five fixed scenarios and prints median timings.
+Use the [paired quality evaluation](../benchmarks/README.md#synthetic-quality-evaluation)
+to compare recall, false openings per device-week and detection delays.
+
+```sh
+uv run --no-sync python -m benchmarks.run --suite quality
+uv run --no-sync python -m benchmarks.run --suite full --detector both --split validation --seed 42
+```
+
+Keep the same seed, split and scenario definitions across revisions.
+Use validation for iteration and reserve the holdout split for a frozen
+candidate. Record the revision and any change in the evaluation protocol.
 
 Keep reproducible checks in `benchmarks/`. When adding a new source file,
 allow it explicitly in the root `.gitignore` and confirm it appears in
