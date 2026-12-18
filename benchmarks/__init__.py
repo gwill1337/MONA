@@ -1,1 +1,1 @@
-"""Local performance checks for MONA."""
+"""Local checks for MONA detector behavior and quality."""

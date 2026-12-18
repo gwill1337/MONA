@@ -36,6 +36,7 @@ loki_stack_values.txt
 /benchmarks/*
 !/benchmarks/README.md
 !/benchmarks/run.py
+!/benchmarks/scenarios.py
 !/benchmarks/__init__.py
 /models/ram_trend/local/
 *.joblib
