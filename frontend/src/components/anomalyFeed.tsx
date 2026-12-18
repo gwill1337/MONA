@@ -10,7 +10,7 @@ import type { Anomaly, MetricPoint } from "../types/Types";
 type RawSample = MetricPoint & { is_anomaly: boolean };
 
 const DEFAULT_WINDOW_MS = 30_000;
-const RAW_WINDOW_MS = 5 * 60_000;
+export const RAW_WINDOW_MS = 5 * 60_000;
 
 function anomalyRanges(samples: (RawSample & { ts: number })[]) {
   const intervals = samples.slice(1).map((s, i) => s.ts - samples[i].ts)

@@ -5,7 +5,7 @@ import { dashboardDeviceUrl, formatDateTime, parseTs } from "../helpers/helpers"
 import type { Anomaly, MetricPoint } from "../types/Types";
 import { ChartZoom, ZoomPlotBounds, type SharedZoom } from "./chartZoom";
 import { AnomalyLegend, AnomalyStrip, intervalLabel, type AnomalyInterval } from "./anomalyStrip";
-import { SampleChart } from "./anomalyFeed";
+import { RAW_WINDOW_MS, SampleChart } from "./anomalyFeed";
 
 interface Distribution {
   band: [number, number];
@@ -85,12 +85,12 @@ export function FleetChart({ field, intervals, total, anomalyIntervals, zoom }: 
       <span style={{color}}>━ Median</span><span style={{color}}>▧ P10–P90</span>
       <span className="text-amber-300">● Raw peak</span>
       <AnomalyLegend />
-      <button className="underline" onClick={() => setDetail(highest)}>Inspect highest peak</button>
+      <button className="underline cursor-pointer hover:text-white transition-colors duration-300" onClick={() => setDetail(highest)}>Inspect highest peak</button>
     </div>
     {detail && <div className="mt-4 rounded-lg bg-slate-950 p-3 text-xs">
-      <button className="float-right underline" onClick={() => setDetail(null)}>Close</button>
-      <p>{detail.device} · {formatDateTime(detail.time)} · {detail.peak.toFixed(1)}%</p>
-      <SampleChart key={detail.device + detail.time} device={detail.device} timestamp={detail.time} />
+      <button className="float-right underline cursor-pointer hover:text-red-400 transition-colors duration-300" onClick={() => setDetail(null)}>Close</button>
+      <p>{detail.device} · {formatDateTime(detail.time)} · {detail.peak.toFixed(1)}% · ±{RAW_WINDOW_MS / 60_000} min</p>
+      <SampleChart key={detail.device + detail.time} device={detail.device} timestamp={detail.time} windowMs={RAW_WINDOW_MS} />
     </div>}
   </>;
 }

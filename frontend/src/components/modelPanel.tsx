@@ -357,19 +357,14 @@ export function ModelPanel({ onTrained }: { onTrained: () => void }) {
 
                     <div className="space-y-2">
                         <p className="text-xs text-slate-400 font-medium">Train on a clean (normal load) period:</p>
-                        <div className="flex gap-2">
-                            <div className="shrink-0">
-                                <label className="text-[10px] text-slate-500 uppercase tracking-widest block mb-1">Reference hours (1.5–168)</label>
-                                <input type="number" value={trainHours} min="1.5" max="168" step="0.5" disabled={locked}
-                                    onChange={(e) => setTrainHours(e.target.value)}
-                                    className="w-20 bg-slate-800/70 border border-slate-700/70 text-white rounded-lg px-2 py-1.5 text-xs font-mono focus:outline-none focus:border-gray-400/50 disabled:opacity-40" />
-                            </div>
-                            <div className="flex-1">
-                                <label className="text-[10px] text-slate-500 uppercase tracking-widest block mb-1">Note</label>
-                                <input type="text" value={trainNote} placeholder="e.g.: normal load" disabled={locked}
-                                    onChange={(e) => setTrainNote(e.target.value)}
-                                    className="w-full bg-slate-800/70 border border-slate-700/70 text-white placeholder-slate-600 rounded-lg px-2 py-1.5 text-xs font-mono focus:outline-none focus:border-gray-400/50 disabled:opacity-40" />
-                            </div>
+                        <label htmlFor="train-hours" className="text-[10px] text-slate-500 uppercase tracking-widest block mb-1">Reference hours (1.5–168)</label>
+                        <div className="flex gap-4">
+                            <input id="train-hours" type="number" value={trainHours} min="1.5" max="168" step="0.5" disabled={locked}
+                                onChange={(e) => setTrainHours(e.target.value)}
+                                className="w-20 shrink-0 bg-slate-800/70 border border-slate-700/70 text-white rounded-lg px-2 py-1.5 text-xs font-mono focus:outline-none focus:border-gray-400/50 disabled:opacity-40" />
+                            <input type="text" value={trainNote} aria-label="Note" placeholder="Note (optional)" disabled={locked}
+                                onChange={(e) => setTrainNote(e.target.value)}
+                                className="min-w-0 flex-1 bg-slate-800/70 border border-slate-700/70 text-white placeholder-slate-600 rounded-lg px-2 py-1.5 text-xs font-mono focus:outline-none focus:border-gray-400/50 disabled:opacity-40" />
                         </div>
                         <div className="flex gap-2">
                             <button onClick={handleTrain} disabled={locked}
