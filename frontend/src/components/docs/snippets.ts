@@ -15,27 +15,32 @@ cd MONA`,
 make build     # images only
 make deploy    # Terraform only`,
 
-  composeUp: String.raw`cp .env.example .env
-docker compose -p mona-prod --env-file .env -f docker-compose.prod.yml up -d --build`,
+  composeUp: String.raw`docker compose -p mona-prod --env-file .env -f docker-compose.prod.yml up -d --build`,
 
-  composeDown: String.raw`docker compose -p mona-prod -f docker-compose.prod.yml down       # keep data
-docker compose -p mona-prod -f docker-compose.prod.yml down -v    # also delete volumes`,
+  composeDown: String.raw`docker compose -p mona-prod -f docker-compose.prod.yml down`,
 
   // ─── Node exporter ────────────────────────────────────────────────────────
-  nodeLinuxApt: String.raw`sudo apt update && sudo apt install -y prometheus-node-exporter
+  nodeLinuxApt: String.raw`sudo apt update
+sudo apt install -y prometheus-node-exporter
+
 sudo systemctl enable --now prometheus-node-exporter`,
 
-  nodeLinuxBinary: String.raw`VER=1.12.0     # latest: github.com/prometheus/node_exporter/releases
-ARCH=amd64     # arm64 for ARM servers and 64-bit Raspberry Pi OS
-curl -LO https://github.com/prometheus/node_exporter/releases/download/v$VER/node_exporter-$VER.linux-$ARCH.tar.gz
-tar xzf node_exporter-$VER.linux-$ARCH.tar.gz
-sudo install -m 0755 node_exporter-$VER.linux-$ARCH/node_exporter /usr/local/bin/
-sudo useradd --system --no-create-home --shell /usr/sbin/nologin node_exporter`,
+  nodeLinuxBinary: String.raw`VER=1.12.0
+ARCH=amd64
+NAME="node_exporter-$VER.linux-$ARCH"
+BASE="https://github.com/prometheus/node_exporter/releases/download"
+
+curl -fL "$BASE/v$VER/$NAME.tar.gz" -o "$NAME.tar.gz"
+tar -xzf "$NAME.tar.gz"
+
+sudo install -m 0755 "$NAME/node_exporter" /usr/local/bin/
+
+id -u node_exporter >/dev/null 2>&1 || sudo useradd --system --no-create-home --shell /usr/sbin/nologin node_exporter`,
 
   nodeLinuxUnit: String.raw`[Unit]
-Description=Prometheus node exporter
-After=network-online.target
+Description=Prometheus Node Exporter
 Wants=network-online.target
+After=network-online.target
 
 [Service]
 User=node_exporter
@@ -46,14 +51,15 @@ Restart=on-failure
 WantedBy=multi-user.target`,
 
   nodeLinuxEnable: String.raw`sudo systemctl daemon-reload
-sudo systemctl enable --now node_exporter`,
+sudo systemctl enable --now node_exporter
+systemctl status node_exporter --no-pager`,
 
   nodeWindows: String.raw`# PowerShell as Administrator, in the folder with the downloaded MSI
-msiexec /i .\windows_exporter-amd64.msi /qn --% LISTEN_PORT=9100 ENABLED_COLLECTORS=cpu,memory,logical_disk,net,os,system`,
+msiexec /i .\windows_exporter-amd64.msi /qn --% LISTEN_PORT=9182 ENABLED_COLLECTORS=cpu,cs,memory,logical_disk,net,os,system`,
 
-  nodeWindowsFirewall: String.raw`New-NetFirewallRule -DisplayName "Exporter 9100" -Direction Inbound -Protocol TCP -LocalPort 9100 -Action Allow -RemoteAddress <allowed-cidr>`,
+  nodeWindowsFirewall: String.raw`New-NetFirewallRule -DisplayName "Exporter 9182" -Direction Inbound -Protocol TCP -LocalPort 9182 -Action Allow -RemoteAddress <allowed-cidr>`,
 
-  nodeWindowsVerify: String.raw`curl.exe -s http://localhost:9100/metrics | Select-Object -First 5`,
+  nodeWindowsVerify: String.raw`curl.exe -s http://localhost:9182/metrics | Select-Object -First 5`,
 
   nodeMac: String.raw`brew install node_exporter
 brew services start node_exporter`,
@@ -67,13 +73,11 @@ brew services restart node_exporter`,
   quay.io/prometheus/node-exporter:latest \
   --path.rootfs=/host`,
 
-  verifyMetrics: String.raw`curl -s http://<device-ip>:9100/metrics | head -n 5`,
+  verifyMetrics: String.raw`curl -fsS http://localhost:9100/metrics | head -n 5`,
 
-  firewallLinux: String.raw`# ufw
-sudo ufw allow from <allowed-cidr> to any port 9100 proto tcp
+  firewallLinux: String.raw`sudo ufw allow from 192.0.2.10 to any port 9100 proto tcp`,
 
-# firewalld
-sudo firewall-cmd --permanent --add-rich-rule='rule family="ipv4" source address="<allowed-cidr>" port port="9100" protocol="tcp" accept'
+  firewalldLinux: String.raw`sudo firewall-cmd --permanent --add-rich-rule='rule family="ipv4" source address="192.0.2.10" port port="9100" protocol="tcp" accept'
 sudo firewall-cmd --reload`,
 
   // ─── Other exporters ──────────────────────────────────────────────────────
@@ -98,38 +102,11 @@ sudo firewall-cmd --reload`,
   prometheusReload: String.raw`curl -X POST http://localhost:30391/-/reload`,
 
   // ─── Connect a device ─────────────────────────────────────────────────────
-  valuesYaml: String.raw`global:
-  externalPcExporters:
-    - host: "10.0.0.8"
-      port: 9100
-      jobName: "pc-test"
-    - host: "10.0.0.9"
-      port: 9182          # windows_exporter default
-      jobName: "pc-windows"`,
-
-  exportersEnv: String.raw`EXPORTERS=pc-test:10.0.0.8,pc-2:10.0.0.9`,
-
+  terraformExporters: 'exporters = "gateway:192.168.1.1,workstation:192.168.1.5:9182"',
+  exportersEnv: "EXPORTERS=gateway:192.168.1.1,workstation:192.168.1.5:9182",
   checkTargets: String.raw`curl -s http://localhost:30080/api/prometheus/targets`,
 
   // ─── Troubleshooting ──────────────────────────────────────────────────────
-  opsKubernetes: String.raw`kubectl get pods -n mona
-kubectl logs deploy/mona-fastapi -n mona --tail=100
-kubectl logs deploy/celery-worker -n mona --tail=100
-kubectl logs deploy/celery-beat -n mona --tail=100
-kubectl rollout restart deploy/mona-fastapi -n mona
-
-# PostgreSQL shell (use your postgres_user and postgres_db)
-kubectl exec -it statefulset/postgres-statefulset -n mona -- psql -U myuser -d mydb
-
-# Remove the whole cluster
-terraform -chdir=terraform destroy`,
-
-  opsCompose: String.raw`docker ps
-docker logs -f mona-fastapi --tail 100
-docker logs -f mona-celery-worker --tail 100
-docker logs -f mona-celery-beat --tail 100
-docker restart mona-fastapi
-
-# PostgreSQL shell (use POSTGRES_USER and POSTGRES_DB from .env)
-docker exec -it mona-postgres psql -U <POSTGRES_USER> -d <POSTGRES_DB>`,
+  opsKubernetes: "kubectl get pods -n mona\nkubectl logs deployment/mona-fastapi -n mona\nkubectl logs deployment/celery-worker -n mona",
+  opsCompose: "docker compose -p mona-prod -f docker-compose.prod.yml logs -f api celery-collect celery-ml celery-beat",
 } as const;

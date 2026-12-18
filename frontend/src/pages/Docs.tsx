@@ -25,9 +25,9 @@ const SECTIONS = [
   { id: "exporters", label: "Other exporters" },
   { id: "connect", label: "Connect a device" },
   { id: "links", label: "Links and ports" },
-  { id: "ml", label: "How ML works" },
+  { id: "ml", label: "Hybrid detection" },
   { id: "modes", label: "Auto and Manual" },
-  { id: "thresholds", label: "Anomaly thresholds" },
+  { id: "thresholds", label: "Detection rules and scores" },
   { id: "ops", label: "Troubleshooting" },
 ] as const;
 
@@ -77,6 +77,8 @@ const LINKS: LinkRow[] = [
   { name: "Web UI", note: "Admin panel", port: 30081, path: "/", terraform: true, compose: true },
   { name: "Dashboard", note: "Metrics and anomalies", port: 30081, path: "/dashboard", terraform: true, compose: true },
   { name: "Userboard", port: 30081, path: "/userboard", terraform: true, compose: true },
+  { name: "MCP settings", note: "Manage API keys", port: 30081, path: "/mcp", terraform: true, compose: true },
+  { name: "MCP server", note: "SSE endpoint for agents", port: 30082, path: "/sse", terraform: true, compose: true },
   { name: "Swagger", note: "Interactive API reference", port: 30080, path: "/docs", terraform: true, compose: true },
   { name: "Prometheus, devices", note: "Targets scraped by MONA", port: 30391, path: "/", terraform: true, compose: true },
   { name: "Metrics", note: "FastAPI /metrics", port: 30080, path: "/metrics", terraform: true, compose: true },
@@ -101,23 +103,83 @@ const EXPORTERS = [
 // ─── ML data ─────────────────────────────────────────────────────────────────
 
 const POINT_PATH = [
-  { title: "Collect", body: "Every 30 seconds MONA checks for CPU and RAM readings. Measured zeros count. Missing observations are tracked separately." },
-  { title: "Detect pressure", body: "Shape checks CPU plateaus, noise, gradual increases and rebounds. Cycle 9 combines a pretrained RAM model with a held-step rule and checks for high or steadily growing memory use." },
-  { title: "Learn daily patterns", body: "After seven days with sufficient coverage, MONA trains a separate pair of gradient boosting models for each device. Repeated workloads at the same time of day can suppress an alert." },
-  { title: "Group related hits", body: "CPU and RAM hits up to 7.5 minutes apart share an episode. The dashboard shows the opening readings and adds new reasons as the episode develops." },
+  {
+    title: "Collect CPU and RAM together",
+    body: "Every 30 seconds, Celery Beat schedules collection and detection through Redis. The collection worker queries Prometheus and saves a pair of readings in PostgreSQL when the target is up and both values are available.",
+  },
+  {
+    title: "Build a timeline for each device",
+    body: "The ML worker aligns readings to 30-second intervals and examines overlapping one-hour windows. A measured zero counts as data. Missing readings stay marked as gaps and cannot start an episode.",
+  },
+  {
+    title: "Detect patterns with Shape",
+    body: "New devices start with the Shape algorithm. MONA checks for sustained CPU pressure, gradual climbs and repeated rebounds. For RAM, it checks lasting jumps and uses a built-in model to identify growth over time.",
+  },
+  {
+    title: "Learn each device’s usual load",
+    body: "After seven days, Auto trains separate gradient boosting classifiers for CPU and RAM using historical windows and copies with simulated incidents. Recurring peaks within 45 minutes of the same time on at least three days help MONA recognize routine workloads.",
+  },
+  {
+    title: "Record an episode",
+    body: "A signal from either resource can open an episode. The worker saves the readings, score and reasons in PostgreSQL. The dashboard reads episodes through FastAPI, and AI agents can query them through the MCP server.",
+  },
 ];
 
 const MODE_ROWS = [
-  { label: "Reference", auto: "The first seven days with enough data", manual: "Choose 1.5 to 168 hours of recent history" },
-  { label: "Storage", auto: "One profile per device in PostgreSQL", manual: "A saved set of per-device profiles with your note" },
-  { label: "Training", auto: "Once per device. Sparse histories retry daily.", manual: "Only when you request training" },
-  { label: "Coverage", auto: "Shape and Cycle 9 work while history accumulates", manual: "Devices without enough data stay in Auto" },
+  {
+    label: "Training data",
+    auto: "The first seven days of retained device history",
+    manual: "The most recent 1.5 to 168 hours, with 24 hours selected by default",
+  },
+  {
+    label: "When training runs",
+    auto: "After seven full days. If data is sparse, Shape stays active and MONA retries daily with a new seven-day window.",
+    manual: "When an admin requests training. MONA excludes known anomalies, five minutes on either side and adjacent periods of high usage.",
+  },
+  {
+    label: "Storage",
+    auto: "PostgreSQL stores a profile per device in device_profiles. MONA reuses it while the first reading is retained.",
+    manual: "PostgreSQL keeps the ten newest models in trained_models and retains the active model even if it is older.",
+  },
+  {
+    label: "Coverage",
+    auto: "Every device outside the active manual model",
+    manual: "Only devices with enough clean data at training time",
+  },
+];
+
+const MODEL_ENDPOINTS = [
+  ["POST /api/v1/train?hours=24&activate=false", "Train on the last day and save the model for review."],
+  ["GET /api/v1/task-status/{task_id}", "Check the task returned by the training request."],
+  ["GET /api/v1/models", "List saved manual models and their IDs."],
+  ["POST /api/v1/models/{model_id}/activate", "Use a saved model for the devices it covers."],
+  ["GET /api/v1/model-info", "Check the active model and which devices still use Auto."],
+  ["POST /api/v1/models/deactivate", "Return all devices to Auto and keep saved models."],
+  ["DELETE /api/v1/models/{model_id}", "Delete one model. Deleting the active model restores Auto."],
+  ["DELETE /api/v1/model", "Delete all manual models and return to Auto."],
 ];
 
 const THRESHOLDS = [
-  {key:"CPU",title:"Repeated evidence",body:"Shape needs two consecutive qualifying readings plus a pattern check. A brief CPU spike alone is insufficient."},
-  {key:"RAM",title:"Held pressure or growth",body:"A Cycle 9 hit needs a five-minute mean of at least 95.5% or growth across several blocks. The adaptive stage uses a 98% pressure gate or distributed growth."},
-  {key:"Daily recurrence",title:"Routine workloads",body:"Similar high usage within 45 minutes of the same time on at least three reference days can suppress alerts. Extreme pressure and growing memory use have exceptions."},
+  {
+    key: "CPU",
+    title: "Shape",
+    body: "Shape requires two consecutive qualifying readings and checks how usage changes. A single brief spike is insufficient. Sustained saturation, gradual climbs or repeated rebounds can trigger detection.",
+  },
+  {
+    key: "CPU",
+    title: "Adaptive GB",
+    body: "The device model evaluates pressure across multiple time windows. MONA checks for persistent or unusual activity and filters recurring loads such as a daily batch job.",
+  },
+  {
+    key: "RAM",
+    title: "Shape",
+    body: "A lasting jump or sustained memory pressure must also show growth across several intervals or reach a five-minute average of at least 95.5%.",
+  },
+  {
+    key: "RAM",
+    title: "Adaptive GB",
+    body: "The model must flag the pattern. MONA also requires growth across several intervals or a five-minute average of at least 98%. A sudden jump that levels off below 98% can go undetected.",
+  },
 ];
 
 // ─── Page ────────────────────────────────────────────────────────────────────
@@ -187,8 +249,8 @@ export default function Docs() {
                         and the cluster Prometheus
                       </Td>
                       <Td>
-                        API, Celery, PostgreSQL, Redis, web UI and the Prometheus
-                        for devices
+                        FastAPI, Celery, PostgreSQL, Redis, React UI, MCP server and
+                        Prometheus for devices
                       </Td>
                     </tr>
                     <tr>
@@ -216,13 +278,13 @@ export default function Docs() {
                       id: "terraform",
                       label: "Terraform",
                       content: (
-                        <>
+                        <div className="space-y-6">
                           <Steps>
                             <li>
                               Install Docker Desktop, kind, helm and Terraform.
                             </li>
                             <li>
-                              Run node exporter on every device you want to
+                              Run an exporter on every device you want to
                               monitor (see <A href="#node-exporter" external={false}>Node exporter</A>).
                             </li>
                             <li>Clone the repository.</li>
@@ -234,13 +296,8 @@ export default function Docs() {
                               Telegram bot token and chat ID.
                             </li>
                             <li>
-                              Optional: list devices in{" "}
-                              <Code>mona-chart/values.yaml</Code>, or add them
-                              later in the Admin panel.
-                            </li>
-                            <li>
-                              Optional: tune rate limiter settings in{" "}
-                              <Code>config.py</Code>.
+                              Set <Code>exporters</Code> in <Code>terraform.tfvars</Code>{" "}
+                              or add devices later in the Admin panel.
                             </li>
                             <li>Deploy.</li>
                           </Steps>
@@ -252,28 +309,27 @@ export default function Docs() {
                             and loaded into the kind cluster on every apply. Run
                             build first, then deploy.
                           </Callout>
-                        </>
+                        </div>
                       ),
                     },
                     {
                       id: "compose",
                       label: "Docker Compose",
                       content: (
-                        <>
+                        <div className="space-y-6">
                           <Steps>
                             <li>Install Docker Desktop.</li>
                             <li>
-                              Run node exporter on every device you want to
+                              Run an exporter on every device you want to
                               monitor (see <A href="#node-exporter" external={false}>Node exporter</A>).
                             </li>
                             <li>Clone the repository.</li>
                             <li>
-                              Copy <Code>.env.example</Code> to <Code>.env</Code>{" "}
+                              Copy <Code>env.example</Code> to <Code>.env</Code>{" "}
                               and set <Code>POSTGRES_USER</Code>,{" "}
                               <Code>POSTGRES_PASSWORD</Code>,{" "}
                               <Code>POSTGRES_DB</Code> and{" "}
-                              <Code>ADMIN_PASSWORDS</Code>. Compose refuses to
-                              start without them.
+                              <Code>ADMIN_PASSWORDS</Code>.
                             </li>
                             <li>
                               Start the stack, then open the web UI on port{" "}
@@ -288,7 +344,7 @@ export default function Docs() {
                             Prometheus. Device monitoring and anomaly detection
                             work the same.
                           </Callout>
-                        </>
+                        </div>
                       ),
                     },
                   ]}
@@ -299,7 +355,7 @@ export default function Docs() {
               <Section
                 id="node-exporter"
                 title="Node exporter"
-                lead="MONA reads CPU and RAM of each device from Prometheus, which scrapes an exporter on port 9100. Install one on every machine you want to monitor."
+                lead="Prometheus scrapes CPU and memory metrics from each machine. Register the exporter port in MONA. The defaults are 9100 for Node Exporter and 9182 for windows_exporter."
               >
                 <Tabs
                   label="Operating system"
@@ -310,15 +366,38 @@ export default function Docs() {
                       content: (
                         <>
                           <H3>Package manager (Debian, Ubuntu)</H3>
+                          <p className="text-sm text-zinc-400">
+                            The package includes the service. Skip to verification after installation.
+                          </p>
                           <CodeBlock lang="bash" code={snippets.nodeLinuxApt} />
-                          <H3>Binary with systemd (any distro)</H3>
+                          <H3>Manual installation with systemd</H3>
+                          <p className="text-sm text-zinc-400">
+                            Install the binary and create a service account. Use <Code>arm64</Code> for ARM64 hosts.
+                          </p>
                           <CodeBlock lang="bash" code={snippets.nodeLinuxBinary} />
+                          <p className="text-sm text-zinc-400">
+                            Save this configuration at the path below so systemd can run Node Exporter.
+                          </p>
                           <CodeBlock
                             lang="ini"
                             title="/etc/systemd/system/node_exporter.service"
                             code={snippets.nodeLinuxUnit}
                           />
+                          <p className="text-sm text-zinc-400">
+                            Reload systemd, start the service and enable it at boot.
+                          </p>
                           <CodeBlock lang="bash" code={snippets.nodeLinuxEnable} />
+                          <H3>Verification</H3>
+                          <p className="text-sm text-zinc-400">
+                            Check that the exporter returns metrics on port 9100.
+                          </p>
+                          <CodeBlock lang="bash" code={snippets.verifyMetrics} />
+                          <H3>Firewall</H3>
+                          <p className="text-sm text-zinc-400">
+                            If needed, replace <Code>192.0.2.10</Code> with the Prometheus server’s IP.
+                          </p>
+                          <CodeBlock lang="bash" title="UFW" code={snippets.firewallLinux} />
+                          <CodeBlock lang="bash" title="firewalld" code={snippets.firewalldLinux} />
                         </>
                       ),
                     },
@@ -335,11 +414,8 @@ export default function Docs() {
                             . The installer registers a Windows service.
                           </P>
                           <CodeBlock lang="powershell" code={snippets.nodeWindows} />
-                          <Callout kind="warn" title="Port 9100 instead of 9182">
-                            windows_exporter listens on 9182 by default. The Admin
-                            panel stores only a name and an IP, so keep the
-                            exporter on 9100 as above. To stay on 9182, register
-                            the device in <Code>values.yaml</Code> with that port.
+                          <Callout title="Exporter port">
+                            This command uses port 9182. Enter the same port in the Admin panel.
                           </Callout>
                           <H3>Firewall and check</H3>
                           <P>
@@ -347,6 +423,9 @@ export default function Docs() {
                             to your MONA host or subnet, add a scoped rule:
                           </P>
                           <CodeBlock lang="powershell" code={snippets.nodeWindowsFirewall} />
+                          <p className="text-sm text-zinc-400">
+                            Run this command in PowerShell to verify that windows_exporter returns metrics on port 9182.
+                          </p>
                           <CodeBlock lang="powershell" code={snippets.nodeWindowsVerify} />
                         </>
                       ),
@@ -363,6 +442,7 @@ export default function Docs() {
                             explicitly so Prometheus can reach it:
                           </Callout>
                           <CodeBlock lang="bash" code={snippets.nodeMacListen} />
+                          <CodeBlock lang="bash" title="Check Node Exporter on port 9100" code={snippets.verifyMetrics} />
                         </>
                       ),
                     },
@@ -372,6 +452,10 @@ export default function Docs() {
                       content: (
                         <>
                           <CodeBlock lang="bash" code={snippets.nodeDocker} />
+                          <p className="text-sm text-zinc-400">
+                            Run this command on the Docker host to verify that Node Exporter returns metrics on port 9100.
+                          </p>
+                          <CodeBlock lang="bash" code={snippets.verifyMetrics} />
                           <Callout kind="warn" title="Linux hosts only">
                             Docker Desktop on Windows and macOS runs containers in
                             a VM, so this reports the VM, not your machine. Use
@@ -383,18 +467,9 @@ export default function Docs() {
                   ]}
                 />
 
-                <H3>Check that it works</H3>
-                <CodeBlock lang="bash" code={snippets.verifyMetrics} />
-                <P>
-                  You should see lines starting with <Code># HELP</Code>. If the
-                  request hangs, a firewall is in the way.
-                </P>
-
-                <H3>Open the port only to MONA</H3>
-                <CodeBlock lang="bash" code={snippets.firewallLinux} />
                 <Callout kind="warn" title="No authentication">
                   Exporters serve metrics to anyone who can reach them. Never
-                  expose port 9100 to the internet, and allow only your MONA host
+                  expose exporter ports to the internet, and allow only your MONA host
                   or LAN subnet.
                 </Callout>
               </Section>
@@ -469,58 +544,71 @@ export default function Docs() {
                       id: "admin",
                       label: "Admin panel",
                       content: (
-                        <>
+                        <div className="space-y-4">
                           <Steps>
                             <li>Open the Admin panel and choose Add device.</li>
                             <li>Enter a name and the device IP.</li>
                             <li>
-                              Wait for Prometheus to pick it up. The Helm setup
-                              refreshes the list every 30 seconds.
+                              Set the exporter port. The bundled Prometheus
+                              refreshes its target list every 30 seconds.
                             </li>
                           </Steps>
                           <P>
-                            Best for adding and removing devices on the fly. The
-                            exporter must listen on port 9100.
+                            Use the Admin panel to manage devices between deployments.
                           </P>
-                        </>
+                        </div>
                       ),
                     },
                     {
-                      id: "values",
-                      label: "values.yaml",
+                      id: "tfvars",
+                      label: "Terraform",
                       content: (
-                        <>
+                        <div className="space-y-4">
                           <P>
-                            Best for adding many devices at deploy time and for
-                            protecting them from accidental deletion. Each entry
-                            has its own port, so it also fits windows_exporter on
-                            9182.
+                            Set <Code>exporters</Code> to a comma-separated list of
+                            devices. The port defaults to 9100.
                           </P>
                           <CodeBlock
-                            lang="yaml"
-                            title="mona-chart/values.yaml"
-                            code={snippets.valuesYaml}
+                            lang="hcl"
+                            title="terraform/terraform.tfvars"
+                            code={snippets.terraformExporters}
                           />
                           <P>Run the deploy again to apply it.</P>
-                        </>
+                        </div>
                       ),
                     },
                     {
                       id: "env",
                       label: "Compose .env",
                       content: (
-                        <>
+                        <div className="space-y-4">
                           <P>
-                            Optional list of <Code>jobName:host</Code> pairs
+                            Optional list of <Code>name:ip[:port]</Code> pairs
                             separated by commas. Leave it empty if you manage
                             devices in the Admin panel.
                           </P>
                           <CodeBlock lang="bash" title=".env" code={snippets.exportersEnv} />
-                        </>
+                        </div>
                       ),
                     },
                   ]}
                 />
+
+                <H3>Using an external Prometheus server</H3>
+                <P>
+                  For Terraform, set <Code>prometheus_enabled = false</Code> and
+                  supply <Code>external_prometheus_url</Code>. For Compose, set{" "}
+                  <Code>prometheus_url</Code> in <Code>.env</Code> and add{" "}
+                  <Code>--scale prometheus=0</Code> to the start command.
+                </P>
+                <P>
+                  Copy the <Code>dynamic-exporters</Code> job from{" "}
+                  <Code>prometheus/prometheus.yml</Code> to your Prometheus
+                  configuration. Point discovery at{" "}
+                  <Code>http://&lt;mona-host&gt;:30080/api/prometheus/targets</Code>.
+                  Keep <Code>physical_pc=&quot;true&quot;</Code> and use the registered
+                  device name as the <Code>job</Code> label.
+                </P>
 
                 <Callout kind="warn" title="Reachability">
                   The address must be reachable from the Prometheus pod or
@@ -583,41 +671,44 @@ export default function Docs() {
                 </TableWrap>
 
                 <P>
-                  MONA has two Prometheus instances. The one for devices is part
-                  of the product: it scrapes your exporters, and MONA reads CPU
-                  and RAM from it. The cluster one watches pods and nodes and
-                  exists only in the Terraform setup, together with Grafana.
+                  The device Prometheus server supplies CPU and RAM metrics.
+                  The Terraform deployment also runs a separate Prometheus
+                  instance for cluster nodes and pods.
                 </P>
                 <Callout title="Grafana access">
-                  The Grafana admin password is the{" "}
-                  <Code>grafana_admin_password</Code> value from{" "}
-                  <Code>terraform.tfvars</Code>.
+                  Sign in as <Code>admin</Code> using the{" "}
+                  <Code>grafana_admin_password</Code> from <Code>terraform.tfvars</Code>.
                 </Callout>
               </Section>
 
-              {/* 6 ─ How ML works */}
+              {/* 6 ─ Hybrid detection */}
               <Section
                 id="ml"
-                title="How ML works"
-                lead="MONA checks CPU and RAM for sustained pressure from installation and learns the daily patterns of each device."
+                title="Hybrid detection"
+                lead="MONA Hybrid starts with Shape and switches to Adaptive Gradient Boosting when a trained profile is available. Training and detection run locally on Celery workers."
               >
+                <Callout title="Upgrading from MONA v1">
+                  Stop the old workers and scheduler, back up PostgreSQL and run{" "}
+                  <Code>alembic upgrade head</Code> before starting the new workers.
+                  The migration archives v1 manual models. Existing anomalies
+                  remain available. Retrain manual models with the new detector.
+                </Callout>
                 <H3>The path of a data point</H3>
-                <ol className="relative ml-1 border-l border-slate-700/60">
+                <ol className="relative ml-1 border-l border-white/10 space-y-6">
                   {POINT_PATH.map((step, i) => {
                     const last = i === POINT_PATH.length - 1;
                     return (
-                      <li key={step.title} className="relative pb-6 pl-6 last:pb-0">
+                      <li key={step.title} className="relative pl-6">
                         <span
                           aria-hidden="true"
-                          className={`absolute top-2 left-[-5.5px] size-2.5 rounded-full border ${
-                            last
-                              ? "border-cyan-500 bg-cyan-500"
-                              : "border-slate-600 bg-black"
-                          }`}
+                          className={`absolute top-1.5 left-[-5.5px] size-2.5 rounded-full border ${last
+                              ? "border-white bg-white"
+                              : "border-slate-500 bg-black"
+                            }`}
                         />
                         <p className="text-[15px] font-medium text-white">
-                          <span className="mr-2 font-mono text-sm tabular-nums text-slate-400">
-                            {i + 1}
+                          <span className="mr-2 font-mono text-xs text-slate-500">
+                            0{i + 1}
                           </span>
                           {step.title}
                         </p>
@@ -634,7 +725,7 @@ export default function Docs() {
               <Section
                 id="modes"
                 title="Auto and Manual"
-                lead="Auto needs no setup. Manual lets you choose a healthy reference period."
+                lead="Auto learns from each device’s first week. Manual lets you choose how much recent history to use and when to activate the resulting model."
               >
                 <TableWrap minWidth="min-w-[640px]">
                   <thead>
@@ -657,38 +748,39 @@ export default function Docs() {
 
                 <H3>Training a model manually</H3>
                 <P>
-                  Training is an admin action and runs in Celery, so the API
-                  answers right away. Each device needs at least 179 usable readings and 60 overlapping one-hour windows with at least 90% coverage. Without a stored model MONA works in Auto mode. The
-                  endpoints are listed in Swagger:
+                  Choose a recent period that represents normal usage. Each device
+                  needs at least 179 valid readings after exclusions and 60
+                  overlapping one-hour windows with at least 108 of 120 readings
+                  each. MONA skips devices that fall short. If none qualify, the
+                  task returns an error.
                 </P>
-                <ul className="flex flex-col gap-2 text-[15px] leading-7 text-slate-300">
-                  <li>
-                    <Code>POST /api/v1/train</Code> starts training for a time
-                    range
-                  </li>
-                  <li>
-                    <Code>GET /api/v1/task-status/{"{task_id}"}</Code> shows task
-                    progress
-                  </li>
-                  <li>
-                    <Code>GET /api/v1/model-info</Code> shows the stored model
-                  </li>
-                  <li>
-                    <Code>DELETE /api/v1/model</Code> removes it
-                  </li>
+                <P>
+                  In Swagger, sign in as an admin with <Code>POST /api/v1/auth/login</Code>{" "}
+                  and submit the training request.
+                  Celery runs it in the background. The default is{" "}
+                  <Code>activate=true</Code>, so use <Code>activate=false</Code>{" "}
+                  to review the saved model before switching.
+                </P>
+                <ul className="space-y-2">
+                  {MODEL_ENDPOINTS.map(([endpoint, description]) => (
+                    <li key={endpoint} className="rounded-lg border border-white/10 bg-white/2 p-3">
+                      <code className="block text-xs text-slate-200 [overflow-wrap:anywhere]">{endpoint}</code>
+                      <p className="mt-1 text-sm text-slate-400">{description}</p>
+                    </li>
+                  ))}
                 </ul>
               </Section>
 
               {/* 8 ─ Thresholds */}
               <Section
                 id="thresholds"
-                title="Anomaly thresholds"
-                lead="These checks help distinguish brief activity from resource pressure."
+                title="Detection rules and scores"
+                lead="MONA evaluates CPU and RAM separately. Each detector combines the pattern of recent readings with checks for sustained pressure or growth."
               >
-                <dl className="divide-y divide-slate-800 rounded-xl border border-slate-700/40">
+                <dl className="divide-y divide-white/10 rounded-xl border border-white/10 bg-white/1">
                   {THRESHOLDS.map((t) => (
                     <div
-                      key={t.key}
+                      key={`${t.key}-${t.title}`}
                       className="grid gap-2 p-5 sm:grid-cols-[14rem_1fr] sm:gap-6"
                     >
                       <dt>
@@ -706,10 +798,24 @@ export default function Docs() {
                   ))}
                 </dl>
 
-                <H3>Reading the score</H3>
-                <P>In v2 the score is the largest five-minute average among resources triggering at opening divided by 100. A score of 0.96 means 96% average utilization. Earlier scores use a different scale.</P>
-                <Callout title="Check the context">
-                  A scheduled job can resemble an incident. Check the surrounding readings and confirm that the device is still reporting.
+                <H3>Reading an episode</H3>
+                <P>
+                  Signals on the same device up to 7.5 minutes apart belong to
+                  one episode. Each new signal updates <Code>last_hit_at</Code>.
+                  MONA adds distinct reasons and their five-minute averages to
+                  the episode.
+                </P>
+                <P>
+                  The opening score is the highest five-minute average among
+                  the resources that triggered detection, divided by 100. If
+                  CPU triggers at 96% and RAM at 98%, the score is 0.98. It
+                  measures resource pressure at opening. Later signals leave
+                  that score unchanged.
+                </P>
+                <Callout title="Investigating an episode">
+                  Compare the reasons with the device’s CPU and RAM charts
+                  around the opening time. Check for scheduled jobs, deployments
+                  or a workload change that could explain the pressure.
                 </Callout>
               </Section>
 
@@ -739,23 +845,33 @@ export default function Docs() {
                     <tr>
                       <RowTh>Device added, no data</RowTh>
                       <Td>
-                        Confirm the target is UP, then read the Celery worker and
-                        Celery beat logs.
+                        Verify that the target is UP, the job name matches the
+                        registered device and both CPU and RAM queries return
+                        values. Check Celery Beat and the collection worker logs.
                       </Td>
                     </tr>
                     <tr>
                       <RowTh>Windows device not found</RowTh>
                       <Td>
-                        windows_exporter uses port 9182. Reinstall with{" "}
-                        <Code>LISTEN_PORT=9100</Code> or register it in{" "}
-                        <Code>values.yaml</Code> with port 9182.
+                        Check the configured exporter port (9182 by default)
+                        and verify that the CPU, CS and memory collectors expose
+                        the required metrics.
                       </Td>
                     </tr>
                     <tr>
                       <RowTh>No anomalies</RowTh>
                       <Td>
-                        The model needs enough history. On idle machines the 80%
-                        rule filters most spikes, which is expected.
+                        Check the ML worker logs and confirm that fresh CPU and RAM
+                        readings arrive together. Brief spikes may end before
+                        they meet the detection rules.
+                      </Td>
+                    </tr>
+                    <tr>
+                      <RowTh>Training skips a device</RowTh>
+                      <Td>
+                        Try a longer period with fewer gaps or recorded anomalies.
+                        Check <Code>GET /api/v1/model-info</Code> after activation
+                        to see which devices still use Auto.
                       </Td>
                     </tr>
                     <tr>
