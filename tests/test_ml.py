@@ -31,7 +31,7 @@ class TestDetectAnomalies:
         assert ml.detect_anomalies()["anomalies_found"] == 1
         assert ml.detect_anomalies()["anomalies_found"] == 0
         row = db_session.query(Anomaly).one()
-        assert "CPU" in row.reason and "Shape" in row.reason
+        assert row.reason.startswith("MONA Shape · CPU ")
 
     def test_later_ram_reason_joins_cpu_episode_across_checks(self, db_session):
         data = _seed(db_session, cpu=98, recent=30)
@@ -55,7 +55,8 @@ class TestDetectAnomalies:
         )
         updated = db_session.query(Anomaly).one()
         assert (updated.timestamp, updated.score) == original
-        assert updated.reason.count("RAM") == 1
+        assert updated.reason.count("MONA Shape · CPU ") == 1
+        assert updated.reason.count("MONA Trend · RAM ") == 1
         assert updated.last_hit_at == start + STEP * 12
 
     def test_short_spike_and_zero_readings(self, db_session):
@@ -92,7 +93,7 @@ class TestDetectAnomalies:
         db_session.commit()
         assert ml.detect_anomalies()["anomalies_found"] == 1
         assert db_session.query(DeviceProfile).one().profile is None
-        assert "Shape" in db_session.query(Anomaly).one().reason
+        assert db_session.query(Anomaly).one().reason.startswith("MONA Shape · CPU ")
 
     def test_training_failure_keeps_shape_and_retries_next_day(
         self, db_session, monkeypatch

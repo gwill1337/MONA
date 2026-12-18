@@ -153,7 +153,7 @@ def _auto_profile(
         profile = fit_profile(fill(data, valid), valid, start.timestamp())
     except Exception:
         logger.exception(
-            "Auto training failed for %s. Keeping installation rules until the next device day.",
+            "Auto training failed for %s. Keeping MONA Shape and MONA Trend until the next device day.",
             history.device,
         )
         profile = None

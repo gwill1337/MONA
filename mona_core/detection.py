@@ -1,14 +1,15 @@
-"""Causal CPU Shape and Cycle 9 RAM detector with optional local confirmation."""
+"""MONA Hybrid uses MONA Shape for CPU and MONA Trend for RAM until a profile applies."""
 
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 
 from mona_core.anomaly_core import TICK, as_utc, fill, grid
 from mona_core.boosting import DAY, WINDOW, Profile, features, margin, ram_margin
+from mona_core.detector_names import ADAPTIVE_GB, SHAPE, TREND
 
 DETECTION_LOOKBACK_MINUTES = 5
 MERGE_TICKS = 15
-# Shape takes two readings, Cycle 9 and local GB each take three.
+# MONA Shape needs two readings. MONA Trend and MONA Adaptive GB use three for model confirmation.
 WARMUP = 4
 
 
@@ -69,7 +70,7 @@ def memory_step(y, ages):
 
 
 def _ram_candidates(y, seen):
-    """Cycle 9 gate, including the repeated-step exceptions on sparse windows."""
+    """MONA Trend gate, including repeated-step exceptions on sparse windows."""
     mean = y[:, -6:].mean(1)
     selected = (mean >= 82) & (seen[:, -10:].sum(1) >= 8)
     # All ordinary step/cold rules already require nine samples out of ten.
@@ -255,12 +256,12 @@ def detect(
         for j in segment:
             if extending and ages[j] <= previous_slot:
                 continue
-            method = "Adaptive GB" if warm[j] else "Shape / Cycle 9"
-            for k, label, hit, reason in [
-                (0, "CPU", cpu, cpu_reason),
-                (1, "RAM", ram, ram_reason),
+            for k, label, initial_method, hit, reason in [
+                (0, "CPU", SHAPE, cpu, cpu_reason),
+                (1, "RAM", TREND, ram, ram_reason),
             ]:
                 if hit[j]:
+                    method = ADAPTIVE_GB if warm[j] else initial_method
                     mean = h[j, -10:, k].mean()
                     if j == i:
                         pressure.append(mean)

@@ -147,7 +147,7 @@ def test_causal_fill_keeps_real_zeros_and_missing_mask():
     assert list(sources) == [1, 3]
 
 
-def test_bundled_ram_margin_matches_cycle9():
+def test_mona_trend_reference_margins():
     h = np.random.default_rng(3).uniform(0, 100, (3, 120, 2))
     h[1, -30:, 1] = 98
     h[2, :, 1] = np.linspace(45, 98, 120)
@@ -165,7 +165,7 @@ def test_held_ram_step_threshold(level, expected):
     assert len(events) == expected
     if events:
         assert events[0]["metric_id"] == 129
-        assert "RAM" in events[0]["reason"]
+        assert events[0]["reason"].startswith("MONA Trend · RAM ")
         assert events[0]["score"] == 0.955
 
 
@@ -213,11 +213,26 @@ def test_adaptive_cpu_daily_suppression_and_day_seven_boundary():
     cutoff = T0 + 149 * 30
     # Look back far enough to include the first hit even when adaptive opens early.
     events = detect(rows, T0, T0 + 130 * 30, profile, T0)
-    assert len(events) == 1 and "Adaptive GB" in events[0]["reason"]
+    assert len(events) == 1
+    assert events[0]["reason"].startswith("MONA Adaptive GB · CPU ")
     profile.habitual[0] = True
     assert not detect(rows, T0, T0 + 130 * 30, profile, T0)
     before = detect(rows, T0, cutoff, profile, T0 + WEEK * 30)
-    assert len(before) == 1 and "Shape" in before[0]["reason"]
+    assert len(before) == 1
+    assert before[0]["reason"].startswith("MONA Shape · CPU ")
+
+
+def test_adaptive_ram_reason():
+    from mona_core.boosting import DAY, Profile
+
+    trees = np.zeros((2, 32, 7, 5))
+    trees[:, :, 0, 4] = 0.1
+    profile = Profile(trees, np.zeros((2, DAY), bool), T0)
+    x = np.full((140, 2), 30.0)
+    x[-12:, 1] = 99
+    events = detect(samples(x), T0, T0 + 128 * 30, profile, T0)
+    assert len(events) == 1
+    assert events[0]["reason"].startswith("MONA Adaptive GB · RAM ")
 
 
 def test_merge_across_adaptive_switch():
@@ -228,5 +243,6 @@ def test_merge_across_adaptive_switch():
     x[-34:, 0] = 98
     rows = samples(x)
     events = detect(rows, T0, T0 + 140 * 30, profile, T0 + 153 * 30)
-    assert len(events) == 1 and "Shape" in events[0]["reason"]
+    assert len(events) == 1
+    assert events[0]["reason"].startswith("MONA Shape · CPU ")
     assert not detect(rows, T0, T0 + 154 * 30, profile, T0 + 153 * 30)
