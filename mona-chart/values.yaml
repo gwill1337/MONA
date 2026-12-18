@@ -186,14 +186,21 @@ celeryWorker:
     capabilities:
       drop:
         - ALL
-  command: ["celery", "-A", "celery_conf.app", "worker", "--loglevel=info"]
+  command: ["celery", "-A", "mona_core.celery_conf", "worker", "--loglevel=info"]
+  ml:
+    # Prefork processes per ML pod, independent of the collect worker.
+    minProcesses: 1
+    maxProcesses: 8
+    resources:
+      requests: { cpu: "250m", memory: "256Mi" }
+      limits: { cpu: "2", memory: "2Gi" }
   livenessProbe:
     exec:
       command:
         [
           "/bin/sh",
           "-c",
-          "celery -A celery_conf.app inspect ping -d celery@$HOSTNAME --timeout 10",
+          "celery -A mona_core.celery_conf inspect ping -d celery@$HOSTNAME --timeout 10",
         ]
     initialDelaySeconds: 40
     periodSeconds: 60
@@ -205,7 +212,7 @@ celeryWorker:
         [
           "/bin/sh",
           "-c",
-          "celery -A celery_conf.app inspect ping -d celery@$HOSTNAME --timeout 10",
+          "celery -A mona_core.celery_conf inspect ping -d celery@$HOSTNAME --timeout 10",
         ]
     initialDelaySeconds: 20
     periodSeconds: 30
@@ -242,7 +249,7 @@ celeryBeat:
     [
       "celery",
       "-A",
-      "celery_conf.app",
+      "mona_core.celery_conf",
       "beat",
       "--loglevel=info",
       "-s",

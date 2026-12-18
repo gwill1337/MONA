@@ -40,11 +40,6 @@ spec:
               echo "PostgreSQL is available!"
         {{- end }}
       enableServiceLinks: false
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 10001
-        seccompProfile:
-          type: RuntimeDefault
       containers:
         - name: beat
           image: "{{ .Values.images.celery.repository }}:{{ .Values.images.celery.tag }}"
