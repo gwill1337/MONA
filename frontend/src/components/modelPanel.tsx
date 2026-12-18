@@ -291,16 +291,16 @@ export function ModelPanel({ onTrained }: { onTrained: () => void }) {
                 </div>
                 <div className="flex-1 min-w-0">
                     <p className="text-sm font-semibold text-white">
-                        {isTraining ? "Training…" : hasModel ? "Model active" : "Auto-mode"}
+                        {isTraining ? "Training MONA Adaptive GB…" : hasModel ? "MONA Adaptive GB · Manual" : "MONA Hybrid · Auto"}
                     </p>
-                    <p className="text-xs text-slate-400 truncate">
+                    <p className="text-xs text-slate-400">
                         {isTraining
                             ? "Celery worker is processing the task"
                             : hasModel
                                 ? `Trained on ${modelInfo.model.points_count} pts · ${fmtDate(modelInfo.model.trained_at)}`
                                 : models.length > 0
-                                    ? `Auto detection · ${models.length} saved`
-                                    : "Shape + RAM pressure · per-device learning after 7 days"}
+                                    ? `Saved manual models · ${models.length}`
+                                    : "Starts with MONA Shape and MONA Trend"}
                     </p>
                 </div>
                 <ChevronDown size={14} className={`text-slate-500 transition-transform shrink-0 ${expanded ? "rotate-180" : ""}`} />
