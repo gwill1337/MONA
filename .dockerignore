@@ -54,3 +54,7 @@ loki_stack_matches.txt
 loki_stack_values.txt
 
 benchmarks/
+models/ram_trend/local/
+models/ram_trend/*.py
+models/ram_trend/README.md
+**/*.joblib

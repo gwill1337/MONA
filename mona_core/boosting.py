@@ -38,7 +38,8 @@ def margin(nodes, features, bias=0.0):
 
 @cache
 def ram_tree():
-    payload = Path(__file__).with_name("ram_trend.npz").read_bytes()
+    root = Path(__file__).resolve().parents[1]
+    payload = (root / "models" / "ram_trend" / "ram_trend.npz").read_bytes()
     if sha256(payload).hexdigest() != RAM_SHA256:
         raise ValueError("RAM trend model checksum mismatch")
     with np.load(BytesIO(payload), allow_pickle=False) as model:
@@ -46,7 +47,7 @@ def ram_tree():
 
 
 def ram_margin(h):
-    """Cycle 9 global classifier. Column order matches resource_synthesis.feature."""
+    """MONA Trend classifier. Column order matches models/ram_trend/train.py."""
     y = h[:, :, 1]
     cols = []
     for w in (6, 12, 24, 40, 66, 100):
@@ -231,7 +232,7 @@ def _positives(r, windows, k, n):
 
 
 def fit_profile(values: np.ndarray, valid: np.ndarray, origin: float) -> Profile | None:
-    """Fit both channels on a completed interval, or stay on installation rules."""
+    """Fit MONA Adaptive GB for both channels if the interval has enough data."""
     if len(valid) < MIN_POINTS or len(valid) > WEEK:
         return None
     eligible = np.flatnonzero(sliding_window_view(valid, WINDOW).sum(1) >= 108)

@@ -1,16 +1,11 @@
-"""Convert the trusted Cycle 9 training artifact to numeric-only inference data."""
+"""Export a fitted sklearn model to the numeric MONA tree format."""
 
 from pathlib import Path
 
-import joblib
 import numpy as np
 
-ROOT = Path(__file__).resolve().parents[1]
 
-
-def main():
-    # resource_synthesis.fit trained two global models. Only RAM ships.
-    model = joblib.load(ROOT / "benchmarks/resource_cycle5.joblib")[1]
+def export(model, destination: Path):
     nodes = np.zeros((model.n_iter_, 45, 5))
     for i, (tree,) in enumerate(model._predictors):
         a = tree.nodes
@@ -27,12 +22,5 @@ def main():
                 a["value"],
             ]
         )
-    np.savez_compressed(
-        ROOT / "mona_core/ram_trend.npz",
-        nodes=nodes,
-        bias=model._baseline_prediction.item(),
-    )
-
-
-if __name__ == "__main__":
-    main()
+    with destination.open("xb") as stream:
+        np.savez_compressed(stream, nodes=nodes, bias=model._baseline_prediction.item())

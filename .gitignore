@@ -32,7 +32,13 @@ kube_prom_values.txt
 loki_stack_matches.txt
 loki_stack_values.txt
 
-benchmarks/
+# Only publish reviewed benchmark code. Ignore local datasets and reports.
+/benchmarks/*
+!/benchmarks/README.md
+!/benchmarks/run.py
+!/benchmarks/__init__.py
+/models/ram_trend/local/
+*.joblib
 
 # Python
 __pycache__/
