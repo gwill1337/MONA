@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from mona_core import boosting
+from mona_core.detectors import boosting
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -48,7 +48,7 @@ def test_loader_rejects_modified_model(tmp_path, monkeypatch):
     model.parent.mkdir(parents=True)
     model.write_bytes(b"invalid")
     monkeypatch.setattr(
-        boosting, "__file__", str(tmp_path / "mona_core" / "boosting.py")
+        boosting, "__file__", str(tmp_path / "mona_core" / "detectors" / "boosting.py")
     )
     boosting.ram_tree.cache_clear()
     try:

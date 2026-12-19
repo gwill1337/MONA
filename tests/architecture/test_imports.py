@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-CORE = Path(__file__).resolve().parents[2] / "mona_core"
-MODULES = ("anomaly_core", "boosting", "detection")
+CORE = Path(__file__).resolve().parents[2] / "mona_core" / "detectors"
+MODULES = ("anomaly_core", "boosting", "detection", "context", "context_windows")
 INFRASTRUCTURE = {
     "benchmarks",
     "models",
@@ -19,8 +19,10 @@ INFRASTRUCTURE = {
     "mona_core.config",
     "mona_core.db",
     "mona_core.main",
-    "mona_core.ml",
-    "mona_core.model_registry",
+    "mona_core.detectors.ml",
+    "mona_core.detectors.training",
+    "mona_core.detectors.context_store",
+    "mona_core.detectors.model_registry",
     "mona_core.security",
     "mona_core.routers",
     "mona_core.tasks",
@@ -35,7 +37,7 @@ def imports(tree: ast.Module) -> Iterator[tuple[int, str]]:
         elif isinstance(node, ast.ImportFrom):
             base = node.module or ""
             if node.level == 1:
-                base = f"mona_core.{base}".rstrip(".")
+                base = f"mona_core.detectors.{base}".rstrip(".")
             for alias in node.names:
                 yield node.lineno, f"{base}.{alias.name}"
 

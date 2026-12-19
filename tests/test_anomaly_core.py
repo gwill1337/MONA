@@ -3,8 +3,8 @@ from datetime import UTC, datetime, timedelta, timezone
 import numpy as np
 import pytest
 
-from mona_core.anomaly_core import as_utc, fill, grid, known_anomaly_mask, to_epoch
-from mona_core.boosting import (
+from mona_core.detectors.anomaly_core import as_utc, fill, grid, known_anomaly_mask, to_epoch
+from mona_core.detectors.boosting import (
     WEEK,
     dump_model,
     fit_profile,
@@ -12,7 +12,7 @@ from mona_core.boosting import (
     ram_margin,
 )
 from mona_core.db import Metric
-from mona_core.detection import detect
+from mona_core.detectors.detection import detect
 
 T0 = 1_700_000_000.0  # integer epoch: keeps float arithmetic exact in the tests
 
@@ -201,7 +201,7 @@ def test_profile_training_is_deterministic_and_saved_per_device():
 
 
 def test_adaptive_cpu_daily_suppression_and_day_seven_boundary():
-    from mona_core.boosting import DAY, Profile
+    from mona_core.detectors.boosting import DAY, Profile
 
     # Constant positive margins isolate recurrence and hold behavior.
     trees = np.zeros((2, 32, 7, 5))
@@ -216,14 +216,20 @@ def test_adaptive_cpu_daily_suppression_and_day_seven_boundary():
     assert len(events) == 1
     assert events[0]["reason"].startswith("MONA Adaptive GB · CPU ")
     profile.habitual[0] = True
-    assert not detect(rows, T0, T0 + 130 * 30, profile, T0)
+    # The habitual mask suppresses GB. Independent pressure can still open.
+    supplemental = detect(rows, T0, T0 + 130 * 30, profile, T0)
+    assert len(supplemental) == 1
+    assert supplemental[0]["metric_id"] == 151
+    assert "Adaptive GB" not in supplemental[0]["reason"]
+    assert supplemental[0]["reason"].startswith("MONA Hybrid · CPU sustained")
     before = detect(rows, T0, cutoff, profile, T0 + WEEK * 30)
     assert len(before) == 1
-    assert before[0]["reason"].startswith("MONA Shape · CPU ")
+    assert "MONA Shape · CPU " in before[0]["reason"]
+    assert "Adaptive GB" not in before[0]["reason"]
 
 
 def test_adaptive_ram_reason():
-    from mona_core.boosting import DAY, Profile
+    from mona_core.detectors.boosting import DAY, Profile
 
     trees = np.zeros((2, 32, 7, 5))
     trees[:, :, 0, 4] = 0.1
@@ -236,7 +242,7 @@ def test_adaptive_ram_reason():
 
 
 def test_merge_across_adaptive_switch():
-    from mona_core.boosting import DAY, Profile
+    from mona_core.detectors.boosting import DAY, Profile
 
     profile = Profile(np.zeros((2, 32, 7, 5)), np.zeros((2, DAY), bool), T0)
     x = np.full((160, 2), 30.0)
@@ -244,5 +250,8 @@ def test_merge_across_adaptive_switch():
     rows = samples(x)
     events = detect(rows, T0, T0 + 140 * 30, profile, T0 + 153 * 30)
     assert len(events) == 1
-    assert events[0]["reason"].startswith("MONA Shape · CPU ")
+    assert events[0]["metric_id"] == 147
+    assert events[0]["reason"].startswith("MONA Hybrid · CPU sustained")
+    assert "MONA Shape · CPU " in events[0]["reason"]
+    assert "MONA Adaptive GB · CPU " in events[0]["reason"]
     assert not detect(rows, T0, T0 + 154 * 30, profile, T0 + 153 * 30)

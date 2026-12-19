@@ -3,7 +3,7 @@
 import numpy as np
 
 from benchmarks.scenarios import CASES, device
-from mona_core.boosting import WEEK
+from mona_core.detectors.boosting import WEEK
 
 
 def test_reproducible_independent_scenarios():

@@ -10,9 +10,9 @@ from benchmarks.metrics import detection, summarize
 from benchmarks.replay import openings, replay_device, replay_incident, score, signals
 from benchmarks.run import main
 from benchmarks.scenarios import Incident, device
-from mona_core.anomaly_core import TICK, fill
-from mona_core.boosting import DAY, WEEK, fit_profile
-from mona_core.detection import MERGE_TICKS, detect
+from mona_core.detectors.anomaly_core import TICK, fill
+from mona_core.detectors.boosting import DAY, WEEK, fit_profile
+from mona_core.detectors.detection import MERGE_TICKS, detect
 
 
 def test_joint_episode_continuity_across_weeks():

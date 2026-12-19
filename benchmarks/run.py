@@ -12,9 +12,9 @@ from types import SimpleNamespace
 from benchmarks.metrics import print_report, report
 from benchmarks.replay import replay_device
 from benchmarks.scenarios import SPLITS
-from mona_core.anomaly_core import TICK
-from mona_core.boosting import RAM_SHA256
-from mona_core.detection import detect
+from mona_core.detectors.anomaly_core import TICK
+from mona_core.detectors.boosting import RAM_SHA256
+from mona_core.detectors.detection import detect
 
 ORIGIN = 1_700_000_000
 REPEATS = 25

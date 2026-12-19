@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.signal import lfilter
 
-from mona_core.boosting import DAY, WEEK
+from mona_core.detectors.boosting import DAY, WEEK
 
 SPLITS = ("validation", "holdout")
 WORKLOADS = ("batch", "interactive")

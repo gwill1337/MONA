@@ -3,8 +3,8 @@
 import numpy as np
 
 from benchmarks.scenarios import CASES, WORKLOADS
-from mona_core.anomaly_core import TICK
-from mona_core.boosting import WEEK
+from mona_core.detectors.anomaly_core import TICK
+from mona_core.detectors.boosting import WEEK
 
 
 def detection(incidents):

@@ -2,8 +2,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-import mona_core.ml as ml
-from mona_core.boosting import WEEK, Profile, dump_model, load_model
+import mona_core.detectors.ml as ml
+from mona_core.detectors.boosting import WEEK, Profile, dump_model, load_model
 from mona_core.db import Anomaly, DeviceProfile, Metric
 
 STEP = timedelta(seconds=30)
@@ -31,7 +31,8 @@ class TestDetectAnomalies:
         assert ml.detect_anomalies()["anomalies_found"] == 1
         assert ml.detect_anomalies()["anomalies_found"] == 0
         row = db_session.query(Anomaly).one()
-        assert row.reason.startswith("MONA Shape · CPU ")
+        assert row.reason.startswith("MONA Hybrid · CPU sustained pressure")
+        assert "MONA Shape · CPU " in row.reason
 
     def test_later_ram_reason_joins_cpu_episode_across_checks(self, db_session):
         data = _seed(db_session, cpu=98, recent=30)
@@ -93,7 +94,9 @@ class TestDetectAnomalies:
         db_session.commit()
         assert ml.detect_anomalies()["anomalies_found"] == 1
         assert db_session.query(DeviceProfile).one().profile is None
-        assert db_session.query(Anomaly).one().reason.startswith("MONA Shape · CPU ")
+        reason = db_session.query(Anomaly).one().reason
+        assert "MONA Shape · CPU " in reason
+        assert "Adaptive GB" not in reason
 
     def test_training_failure_keeps_shape_and_retries_next_day(
         self, db_session, monkeypatch

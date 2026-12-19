@@ -1,31 +1,29 @@
 """Replay aligned telemetry with the runtime scorers and joint episode rules."""
 
+from copy import deepcopy
+
 import numpy as np
-from numpy.lib.stride_tricks import sliding_window_view
 
 from benchmarks.scenarios import device
-from mona_core.anomaly_core import fill
-from mona_core.boosting import DAY, WEEK, WINDOW, fit_profile
-from mona_core.detection import MERGE_TICKS, WARMUP, _cpu, _ram
+from mona_core.detectors.anomaly_core import TICK, fill
+from mona_core.detectors.boosting import DAY, WEEK, fit_profile
+from mona_core.detectors.context import Context
+from mona_core.detectors.detection import MERGE_TICKS, advance
 
 
-def signals(values, observed, offset, profile):
-    """Score every slot in bounded batches. The device origin is epoch zero."""
-    filled = fill(values, observed)
-    padded = np.pad(filled, ((WINDOW - 1, 0), (0, 0)))
-    windows = sliding_window_view(padded, WINDOW, axis=0).transpose(0, 2, 1)
-    masks = sliding_window_view(np.pad(observed, (WINDOW - 1, 0)), WINDOW)
+def signals(values, observed, offset, profile, *, context=None):
+    """Replay the production pipeline with a device origin of epoch zero."""
+    if context is None:
+        context = Context()
+        context.state.tick = offset
+    if context.state.tick != offset:
+        raise ValueError("Incorrect replay cursor")
     result = np.empty_like(values, dtype=bool)
     for start in range(0, len(values), DAY):
-        # The minimum-score filters need preceding predictions across batches.
-        first = max(0, start - WARMUP)
-        end = min(start + DAY, len(values))
-        h, seen = windows[first:end], masks[first:end]
-        ages = np.arange(offset + first, offset + end)
-        warm = ages >= WEEK
-        cpu, _ = _cpu(h, seen, profile, ages, warm)
-        ram, _ = _ram(h, seen, ages, profile, ages, warm)
-        result[start:end] = np.column_stack((cpu, ram))[start - first :]
+        batch = slice(start, start + DAY)
+        valid = observed[batch]
+        x = np.where(valid[:, None], values[batch], 0.0)
+        result[batch] = advance(context, x, valid, 0.0, profile, WEEK * TICK)[0]
     return result
 
 
@@ -55,19 +53,37 @@ def score(case, control_hits, control_starts, branch_hits):
     }
 
 
-def replay_incident(case, values, observed, profile):
-    # Include the entire receptive field. Start on a real observation so
-    # forward filling at the left edge agrees with a full replay.
-    first = max(0, case.start - WINDOW - WARMUP)
-    while first and not observed[first]:
-        first -= 1
+def replay_incident(case, values, observed, profile, *, prefix=None):
+    if prefix is None:
+        prefix = Context()
+        signals(
+            values[: case.start], observed[: case.start], 0, profile, context=prefix
+        )
     injected = case.inject(values)
-    branch = np.vstack((values[first : case.start], injected))
-    hits = signals(branch, observed[first : case.stop], first, profile)
-    changed = (injected != values[case.start : case.stop]).any(axis=1)
-    return hits[case.start - first :], int(
-        (changed & observed[case.start : case.stop]).sum()
+    hits = signals(
+        injected,
+        observed[case.start : case.stop],
+        case.start,
+        profile,
+        context=deepcopy(prefix),
     )
+    changed = (injected != values[case.start : case.stop]).any(axis=1)
+    return hits, int((changed & observed[case.start : case.stop]).sum())
+
+
+def trials(values, observed, cases, profile):
+    """Fork each intervention before its start, advancing only the clean history."""
+    context = Context()
+    hits = np.zeros_like(values, dtype=bool)
+    branches = [None] * len(cases)
+    for i, case in sorted(enumerate(cases), key=lambda item: item[1].start):
+        a = context.state.tick
+        span = slice(a, case.start)
+        hits[span] = signals(values[span], observed[span], a, profile, context=context)
+        branches[i] = replay_incident(case, values, observed, profile, prefix=context)
+    a = context.state.tick
+    hits[a:] = signals(values[a:], observed[a:], a, profile, context=context)
+    return hits, branches
 
 
 def replay_device(seed, split, index, detector):
@@ -81,14 +97,13 @@ def replay_device(seed, split, index, detector):
     elif detector != "initial":
         raise ValueError(detector)
 
-    hits = signals(values, observed, 0, profile)
+    hits, branches = trials(values, observed, cases, profile)
     starts = openings(hits)
     for week in range(2):
         begin, end = week * WEEK, (week + 1) * WEEK
         events = []
-        for case in cases:
+        for case, (branch, changed) in zip(cases, branches, strict=True):
             if begin <= case.start < end:
-                branch, changed = replay_incident(case, values, observed, profile)
                 event = score(case, hits, starts, branch)
                 event["observed_ticks"] = int(observed[case.start : case.stop].sum())
                 event["changed_ticks"] = changed

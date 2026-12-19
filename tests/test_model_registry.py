@@ -1,6 +1,6 @@
 from sqlalchemy import select
 
-from mona_core import model_registry
+from mona_core.detectors import model_registry
 from mona_core.db import TrainedModel
 
 

@@ -281,7 +281,7 @@ def make_device(db_session):
 
 @pytest.fixture(scope="session")
 def trained_model_bytes():
-    from mona_core.boosting import fit_profile, dump_model
+    from mona_core.detectors.boosting import fit_profile, dump_model
     profile = fit_profile(np.full((200,2),30.), np.ones(200,bool),0)
     assert profile is not None
     return dump_model({"srv-1":profile})

@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 import mona_core.tasks as tasks
+from mona_core.detectors import training
 from mona_core.db import Anomaly, Device, Metric, TrainedModel
 
 
@@ -349,7 +350,7 @@ class TestTrainModel:
         db_session.add_all([self._metric(i, total=10) for i in range(10)])
         db_session.commit()
 
-        result = tasks.train_model_task(24, "")
+        result = training.train_model_task(24, "")
 
         assert result["status"] == "error"
         assert result["message"] == (
@@ -361,7 +362,7 @@ class TestTrainModel:
     def test_training_gaps(self, db_session):
         db_session.add_all(self._metric(i, total=200) for i in range(200) if not 90 <= i < 110)
         db_session.commit()
-        message = tasks.train_model_task(24)["message"]
+        message = training.train_model_task(24)["message"]
         assert "but at least" not in message
         assert "Too many gaps" in message
 
@@ -372,7 +373,7 @@ class TestTrainModel:
         db_session.add_all([self._metric(i) for i in range(240)])
         db_session.commit()
 
-        result = tasks.train_model_task(24, "first model")
+        result = training.train_model_task(24, "first model")
 
         assert result["status"] == "success"
         assert "240 clean points" in result["message"]
@@ -388,11 +389,11 @@ class TestTrainModel:
     def test_new_device_uses_zero_metrics_to_reach_training_minimum(
         self, db_session, client, make_device, mock_user_auth
     ):
-        minimum = tasks.MIN_TRAINING_POINTS
+        minimum = training.MIN_TRAINING_POINTS
         make_device("existing")
         db_session.add_all(self._metric(i, minimum, "existing") for i in range(minimum))
         db_session.commit()
-        assert tasks.train_model_task(24)["status"] == "success"
+        assert training.train_model_task(24)["status"] == "success"
 
         make_device("new")
         for i in range(minimum - 1):
@@ -400,7 +401,7 @@ class TestTrainModel:
             metric.cpu = metric.ram = 0
             db_session.add(metric)
         db_session.commit()
-        assert tasks.train_model_task(24)["status"] == "success"
+        assert training.train_model_task(24)["status"] == "success"
         info = client.get("/api/v1/model-info").json()
         assert info["auto_device_count"] == 1
         assert info["model"]["points_count"] == minimum
@@ -409,7 +410,7 @@ class TestTrainModel:
         metric.cpu = metric.ram = 0
         db_session.add(metric)
         db_session.commit()
-        assert tasks.train_model_task(24)["status"] == "success"
+        assert training.train_model_task(24)["status"] == "success"
         info = client.get("/api/v1/model-info").json()
         assert info["auto_device_count"] == 0
         assert info["model"]["points_count"] == 2 * minimum
@@ -418,7 +419,7 @@ class TestTrainModel:
         db_session.add_all([self._metric(i) for i in range(240)])
         db_session.commit()
 
-        tasks.train_model_task(24, "")
+        training.train_model_task(24, "")
 
         model = db_session.query(TrainedModel).first()
         assert model.is_active is True
@@ -427,7 +428,7 @@ class TestTrainModel:
         db_session.add_all([self._metric(i) for i in range(240)])
         db_session.commit()
 
-        result = tasks.train_model_task(24, "", activate=False)
+        result = training.train_model_task(24, "", activate=False)
 
         assert result["status"] == "success"
         assert "Saved, not activated." in result["message"]
@@ -441,32 +442,32 @@ class TestTrainModel:
         db_session.add_all([self._metric(i) for i in range(240)])
         db_session.commit()
 
-        tasks.train_model_task(24, "")
+        training.train_model_task(24, "")
 
         active = db_session.query(TrainedModel).filter_by(is_active=True).all()
         assert len(active) == 1
         assert active[0].id != old.id
 
     def test_train_prunes_old_models(self, db_session, make_trained_model):
-        for _ in range(tasks.MAX_STORED_MODELS + 2):
+        for _ in range(training.MAX_STORED_MODELS + 2):
             make_trained_model(is_active=False)
         db_session.add_all([self._metric(i) for i in range(240)])
         db_session.commit()
 
-        tasks.train_model_task(24, "")
+        training.train_model_task(24, "")
 
-        assert db_session.query(TrainedModel).count() == tasks.MAX_STORED_MODELS
+        assert db_session.query(TrainedModel).count() == training.MAX_STORED_MODELS
         assert db_session.query(TrainedModel).filter_by(is_active=True).count() == 1
 
     def test_train_uses_only_requested_period(self, db_session):
         db_session.add_all([self._metric(i, total=360) for i in range(360)])
         db_session.commit()
 
-        result = tasks.train_model_task(2, "")  # last two hours
+        result = training.train_model_task(2, "")  # last two hours
 
         assert result["status"] == "success"
         model = db_session.query(TrainedModel).first()
-        assert tasks.MIN_TRAINING_POINTS <= model.points_count <= 240
+        assert training.MIN_TRAINING_POINTS <= model.points_count <= 240
 
     def test_train_excludes_known_anomalies(self, db_session):
         # 360 points, two per minute. known_anomaly_mask drops +-5 minutes around the
@@ -490,7 +491,7 @@ class TestTrainModel:
         )
         db_session.commit()
 
-        result = tasks.train_model_task(24, "")
+        result = training.train_model_task(24, "")
 
         assert result["status"] == "success"
         model = db_session.query(TrainedModel).first()
@@ -503,7 +504,7 @@ class TestTrainModel:
         db_session.add_all([self._metric(i, total=235) for i in range(235)])
         db_session.commit()
 
-        tasks.train_model_task(24, "   ")
+        training.train_model_task(24, "   ")
 
         model = db_session.query(TrainedModel).first()
 
@@ -520,9 +521,9 @@ class TestTrainModel:
         def fail(*args, **kwargs):
             raise RuntimeError("serialization error")
 
-        monkeypatch.setattr(tasks, "dump_model", fail)
+        monkeypatch.setattr(training, "dump_model", fail)
 
-        result = tasks.train_model_task(24, "")
+        result = training.train_model_task(24, "")
 
         assert result["status"] == "error"
         assert "Server error" in result["message"]
