@@ -3,6 +3,7 @@
 import logging
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 
 from celery import group
 from sqlalchemy import String, column, func, select, true, values
@@ -10,12 +11,22 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import FromClause
 
-from mona_core.anomaly_core import TICK, as_utc, fill, grid
-from mona_core.boosting import WEEK, Profile, fit_profile, load_model
 from mona_core.celery_conf import TASK_EXPIRES_SECONDS, app
-from mona_core.db import Anomaly, DeviceProfile, Metric, SessionLocal, TrainedModel
-from mona_core.detection import DETECTION_LOOKBACK_MINUTES, detect
-from mona_core.model_registry import get_active
+from mona_core.db import (
+    Anomaly,
+    DetectionState,
+    DeviceProfile,
+    Metric,
+    SessionLocal,
+    TrainedModel,
+    lock_histories,
+)
+from mona_core.detectors.anomaly_core import TICK, as_utc, fill, grid
+from mona_core.detectors.boosting import DAY, WEEK, Profile, fit_profile, load_model
+from mona_core.detectors.context import Context
+from mona_core.detectors.context_store import Snapshot, restore, save
+from mona_core.detectors.detection import DETECTION_LOOKBACK_MINUTES, detect
+from mona_core.detectors.model_registry import get_active
 
 logger = logging.getLogger(__name__)
 AUTO_CHUNK_SIZE = 50
@@ -168,6 +179,99 @@ def _auto_profile(
     return profile, end.timestamp()
 
 
+def _advance_history(db, history, rows, cutoff, profile, switch, state):
+    """Replay missing samples in day-sized batches and persist only current episodes."""
+    origin = as_utc(history.timestamp).timestamp()
+    device = history.device
+    latest = rows[-1]
+    stop = round((as_utc(latest.timestamp).timestamp() - origin) / TICK) + 1
+    model = Context()
+    if state is None:
+        state = DetectionState(first_metric_id=history.id, device=device)
+    elif state.invalidated:
+        # Corrections rebuild future decisions without republishing past incidents.
+        cutoff = max(cutoff, as_utc(state.boundary).timestamp())
+    else:
+        try:
+            snapshot, model = restore(state, origin)
+            if snapshot.device != device or model.state.tick > stop:
+                raise ValueError("History changed")
+            if model.state.tick == stop:
+                if snapshot.source_id == latest.id:
+                    return []
+                raise ValueError("Latest slot changed")
+        except ValueError:
+            logger.warning(
+                "Rebuilding Context for %s from its first metric", device, exc_info=True
+            )
+            model = Context()
+            cutoff = max(cutoff, as_utc(state.boundary).timestamp())
+    # New profiles only score unconsumed slots. Learned recovery history is
+    # independent of the active model. No old decisions are reclassified.
+    start = model.state.tick
+    events = []
+    while model.state.tick < stop:
+        first = model.state.tick
+        end = min(first + DAY, stop)
+        # Keep the complete publication window in the final batch.
+        if stop - end < 2 * DETECTION_LOOKBACK_MINUTES * 60 // TICK:
+            end = stop
+        left = origin + (first - 0.5) * TICK
+        right = origin + (end - 0.5) * TICK
+        if end == stop and (
+            len(rows) < HISTORY_POINTS or as_utc(rows[0].timestamp).timestamp() < left
+        ):
+            batch = rows
+        else:
+            batch = db.execute(
+                select(
+                    Metric.id, Metric.device, Metric.cpu, Metric.ram, Metric.timestamp
+                )
+                .where(
+                    Metric.device == device,
+                    Metric.timestamp >= datetime.fromtimestamp(left, UTC),
+                    Metric.timestamp
+                    <= min(
+                        as_utc(latest.timestamp), datetime.fromtimestamp(right, UTC)
+                    ),
+                )
+                .order_by(Metric.timestamp, Metric.id)
+            )
+        events.extend(
+            detect(
+                batch,
+                origin,
+                cutoff,
+                profile,
+                switch,
+                previous=history.Anomaly,
+                context=model,
+                stop=end,
+            )
+        )
+    snap = Snapshot(
+        device=device,
+        first_id=history.id,
+        origin=origin,
+        cadence=TICK,
+        source_id=latest.id,
+        profile=sha256(
+            profile.trees.tobytes()
+            + profile.habitual.tobytes()
+            + str(profile.origin).encode()
+        ).hexdigest()
+        if profile
+        else "initial",
+        switch=switch,
+        state=model.state,
+    )
+    state.device = device
+    state.invalidated = False
+    save(state, snap, model, stop - start)
+    db.add(state)
+    return events
+
+
 def _detect_chunk(
     db: Session,
     devices: list[str],
@@ -176,6 +280,7 @@ def _detect_chunk(
     *,
     load_user: bool = False,
 ) -> dict:
+    lock_histories(db, devices)
     if load_user:
         record = get_active(db)
     by_device = _fetch_chunk_metrics(db, devices)
@@ -185,6 +290,22 @@ def _detect_chunk(
         if rows and as_utc(rows[-1].timestamp).timestamp() >= cutoff_new
     }
     histories = _device_histories(db, list(active))
+    states = (
+        {
+            row.first_metric_id: row
+            for row in db.scalars(
+                select(DetectionState)
+                .where(
+                    DetectionState.first_metric_id.in_(
+                        [h.id for h in histories.values()]
+                    )
+                )
+                .execution_options(populate_existing=True)
+            )
+        }
+        if histories
+        else {}
+    )
     manual = {}
     if record is not None and set(active).intersection(record.trained_devices):
         try:
@@ -201,7 +322,6 @@ def _detect_chunk(
         history = histories.get(device)
         if history is None:
             continue
-        origin = as_utc(history.timestamp).timestamp()
         if device in manual and record is not None:
             profile = manual[device]
             switch = as_utc(record.trained_at).timestamp()
@@ -211,7 +331,9 @@ def _detect_chunk(
             modes.add("auto")
         devices_checked += 1
         candidates.extend(
-            detect(rows, origin, cutoff_new, profile, switch, previous=history.Anomaly)
+            _advance_history(
+                db, history, rows, cutoff_new, profile, switch, states.get(history.id)
+            )
         )
 
     inserted_count = 0

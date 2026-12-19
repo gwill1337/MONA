@@ -3,9 +3,17 @@
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 
-from mona_core.anomaly_core import TICK, as_utc, fill, grid
-from mona_core.boosting import DAY, WINDOW, Profile, features, margin, ram_margin
-from mona_core.detector_names import ADAPTIVE_GB, SHAPE, TREND
+from mona_core.detectors.anomaly_core import TICK, as_utc, fill, grid
+from mona_core.detectors.boosting import (
+    DAY,
+    WINDOW,
+    Profile,
+    features,
+    margin,
+    ram_margin,
+)
+from mona_core.detectors.context import Context
+from mona_core.detectors.detector_names import ADAPTIVE_GB, HYBRID, SHAPE, TREND
 
 DETECTION_LOOKBACK_MINUTES = 5
 MERGE_TICKS = 15
@@ -202,21 +210,23 @@ def _ram(h, seen, ages, profile, slots, warm):
     return np.where(warm, ml & (trend | (level >= 98)), cold), reason
 
 
-def detect(
-    rows, origin, cutoff, profile: Profile | None = None, switch=None, *, previous=None
-):
-    """Return new openings and extend the last stored episode on later hits."""
-    latest = as_utc(rows[-1].timestamp).timestamp()
-    last = round((latest - origin) / TICK)
-    lookback = min(
-        DETECTION_LOOKBACK_MINUTES * 60 // TICK, max(0, int((latest - cutoff) / TICK))
-    )
-    first = last - (lookback + 1 + MERGE_TICKS + WARMUP + WINDOW)
-    data, valid, sources = grid(rows, origin + first * TICK, last - first + 1)
-    filled = fill(data, valid)
+def advance(context: Context, data, valid, origin, profile, switch):
+    """Evaluate only unseen slots with enough prior predictions for confirmation."""
+    start = context.state.tick
+    prefix = WINDOW - 1 + WARMUP
+    tail = context.x[-prefix:]
+    # Seed the left boundary even when every stored slot is missing.
+    seed = context.state.fill_seed
+    earlier = np.flatnonzero(context.v[:-prefix])
+    if len(earlier):
+        seed = context.x[earlier[-1]]
+    pad = prefix - len(tail)
+    seen = np.r_[np.zeros(pad, bool), context.v[-prefix:], valid]
+    values = np.vstack((seed, np.zeros((pad, 2)), tail, data))
+    filled = fill(values, np.r_[True, seen])[1:]
     h = sliding_window_view(filled, WINDOW, axis=0).transpose(0, 2, 1)
-    seen = sliding_window_view(valid, WINDOW)
-    ages = np.arange(first + WINDOW - 1, last + 1)
+    seen = sliding_window_view(seen, WINDOW)
+    ages = np.arange(start - WARMUP, start + len(valid))
     times = origin + ages * TICK
     warm = (
         times >= switch
@@ -230,6 +240,53 @@ def detect(
     )
     cpu, cpu_reason = _cpu(h, seen, profile, slots, warm)
     ram, ram_reason = _ram(h, seen, ages, profile, slots, warm)
+    base = np.column_stack((cpu, ram))[WARMUP:]
+    final, high = context.push(data, valid, base)
+    contextual = np.column_stack((final[:, 0] & ~base[:, 0], high))
+    return (
+        final,
+        contextual,
+        h[WARMUP:],
+        warm[WARMUP:],
+        cpu_reason[WARMUP:],
+        ram_reason[WARMUP:],
+    )
+
+
+def detect(
+    rows,
+    origin,
+    cutoff,
+    profile: Profile | None = None,
+    switch=None,
+    *,
+    previous=None,
+    context: Context | None = None,
+    stop: int | None = None,
+):
+    """Consume one aligned batch. Replays before cutoff seed state without opening."""
+    if context is None:
+        context = Context()
+        context.state.tick = max(
+            0, round((as_utc(rows[0].timestamp).timestamp() - origin) / TICK)
+        )
+    first = context.state.tick
+    if stop is None:
+        stop = round((as_utc(rows[-1].timestamp).timestamp() - origin) / TICK) + 1
+    if stop <= first:
+        return []
+    data, valid, sources = grid(rows, origin, stop - first, offset=first)
+    if not sources:
+        context.push(data, valid, np.zeros_like(data, dtype=bool))
+        return []
+    prior_hit = context.state.last_hit
+    final, contextual, h, warm, cpu_reason, ram_reason = advance(
+        context, data, valid, origin, profile, switch
+    )
+    if as_utc(sources[max(sources)].timestamp).timestamp() < cutoff:
+        return []
+    ages = np.arange(first, stop)
+    cpu, ram = final.T
     hits = np.flatnonzero(cpu | ram)
     result = []
     previous_slot = None
@@ -241,14 +298,17 @@ def detect(
         if not len(segment):
             continue
         i = segment[0]
-        row = sources[i + WINDOW - 1]
-        end = as_utc(sources[segment[-1] + WINDOW - 1].timestamp)
+        row = sources[i]
+        end = as_utc(sources[segment[-1]].timestamp)
         if end.timestamp() < cutoff:
             continue
         extending = previous_slot is not None and ages[i] <= previous_slot + MERGE_TICKS
         if extending and ages[segment[-1]] <= previous_slot:
             continue
-        if not extending and as_utc(row.timestamp).timestamp() < cutoff:
+        if not extending and (
+            ages[i] <= prior_hit + MERGE_TICKS
+            or as_utc(row.timestamp).timestamp() < cutoff
+        ):
             continue
 
         explanation = previous.reason if extending else ""
@@ -266,6 +326,13 @@ def detect(
                     if j == i:
                         pressure.append(mean)
                     path = f"{method} · {label} {reason[j]}"
+                    if contextual[j, k]:
+                        cause = (
+                            "CPU sustained pressure"
+                            if k == 0
+                            else "RAM pressure above high baseline"
+                        )
+                        path = f"{HYBRID} · {cause}"
                     if path not in explanation:
                         if explanation:
                             explanation += " | "

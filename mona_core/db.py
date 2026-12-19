@@ -1,3 +1,4 @@
+from collections.abc import Collection
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
@@ -9,10 +10,18 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     LargeBinary,
+    String,
     UniqueConstraint,
+    column,
     create_engine,
+    event,
+    func,
+    inspect,
+    select,
+    update,
+    values,
 )
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 from mona_core.config import settings
 
@@ -49,9 +58,9 @@ class Metric(Base):
     id: Mapped[int_pk]
     cpu: Mapped[float]
     ram: Mapped[float]
-    device: Mapped[str] = mapped_column(default="default")
+    device: Mapped[str] = mapped_column(default="default", active_history=True)
     timestamp: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), active_history=True
     )
 
     __table_args__ = (Index("idx_metrics_device_timestamp", "device", "timestamp"),)
@@ -66,6 +75,91 @@ class DeviceProfile(Base):
     )
     training_day: Mapped[int]
     profile: Mapped[bytes | None] = mapped_column(LargeBinary)
+
+
+class DetectionState(Base):
+    """One restartable cursor per device history, independent of model storage."""
+
+    __tablename__ = "detection_states"
+    first_metric_id: Mapped[int] = mapped_column(
+        ForeignKey("metrics.id", ondelete="CASCADE"), primary_key=True
+    )
+    device: Mapped[str] = mapped_column(index=True)
+    boundary: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    metadata_bytes: Mapped[bytes] = mapped_column(LargeBinary)
+    base: Mapped[bytes] = mapped_column(LargeBinary)
+    delta: Mapped[bytes] = mapped_column(LargeBinary)
+    checksum: Mapped[bytes] = mapped_column(LargeBinary)
+    invalidated: Mapped[bool] = mapped_column(default=False)
+    revision: Mapped[int] = mapped_column()
+    __mapper_args__ = {"version_id_col": revision}
+
+
+def lock_histories(db: Session, devices: Collection[str]) -> None:
+    """Order locks consistently, including devices without a checkpoint yet."""
+    if not devices or db.get_bind().dialect.name != "postgresql":
+        return
+    requested = (
+        values(column("device", String))
+        .data([(d,) for d in sorted(set(devices))])
+        .cte("locks")
+    )
+    db.execute(
+        select(
+            func.pg_advisory_xact_lock(418, func.hashtext(requested.c.device))
+        ).order_by(requested.c.device)
+    ).all()
+
+
+@event.listens_for(SessionLocal, "before_flush")
+def invalidate_histories(db: Session, _context, _instances) -> None:
+    """Invalidate once per affected history in the metric write transaction."""
+    earliest: dict[str, datetime] = {}
+
+    def mark(device: str, at: datetime) -> None:
+        at = at.replace(tzinfo=UTC) if at.tzinfo is None else at.astimezone(UTC)
+        earliest[device] = min(earliest.get(device, at), at)
+
+    for row in db.new:
+        if isinstance(row, Metric):
+            if row.timestamp is None:
+                row.timestamp = datetime.now(UTC)
+            mark(row.device if row.device is not None else "default", row.timestamp)
+    for row in db.dirty.union(db.deleted):
+        if not isinstance(row, Metric) or (
+            row not in db.deleted and not db.is_modified(row)
+        ):
+            continue
+        # A moved reading can affect two devices or both sides of the cursor.
+        attrs = inspect(row).attrs
+        old_device = attrs.device.history.deleted
+        old_time = attrs.timestamp.history.deleted
+        mark(
+            old_device[0] if old_device else row.device,
+            old_time[0] if old_time else row.timestamp,
+        )
+        if row not in db.deleted:
+            mark(row.device, row.timestamp)
+    if not earliest:
+        return
+
+    lock_histories(db, earliest.keys())
+    # A collection cycle shares one timestamp. Start with UPDATE so SQLite's
+    # legacy driver opens a transaction even before the first metric INSERT.
+    groups: dict[datetime, list[str]] = {}
+    for device, at in earliest.items():
+        groups.setdefault(at, []).append(device)
+    for at, devices in groups.items():
+        db.execute(
+            update(DetectionState)
+            .where(
+                DetectionState.device.in_(devices),
+                DetectionState.boundary >= at,
+                DetectionState.invalidated.is_(False),
+            )
+            .values(invalidated=True, revision=DetectionState.revision + 1)
+            .execution_options(synchronize_session="fetch")
+        )
 
 
 class Anomaly(Base):

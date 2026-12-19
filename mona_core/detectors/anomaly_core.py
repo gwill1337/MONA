@@ -65,13 +65,13 @@ def known_anomaly_mask(
     return excluded
 
 
-def grid(rows, origin: float, size: int):
+def grid(rows, origin: float, size: int, *, offset: int = 0):
     """Map ordered observations to fixed 30 s slots. Never backfill from the future."""
     data = np.zeros((size, 2))
     valid = np.zeros(size, bool)
     sources = {}
     for row in rows:
-        i = round((as_utc(row.timestamp).timestamp() - origin) / TICK)
+        i = round((as_utc(row.timestamp).timestamp() - origin) / TICK) - offset
         if 0 <= i < size:
             data[i] = row.cpu, row.ram
             valid[i] = True

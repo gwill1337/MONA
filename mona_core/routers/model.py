@@ -5,9 +5,9 @@ from fastapi import Depends, HTTPException, Query, status
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from mona_core import model_registry as registry
 from mona_core.config import celery_client
 from mona_core.db import Anomaly, Device, TrainedModel
+from mona_core.detectors import model_registry as registry
 from mona_core.schemas import (
     AnomalyOut,
     AnomalySchema,

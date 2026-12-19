@@ -38,7 +38,7 @@ def margin(nodes, features, bias=0.0):
 
 @cache
 def ram_tree():
-    root = Path(__file__).resolve().parents[1]
+    root = Path(__file__).resolve().parents[2]
     payload = (root / "models" / "ram_trend" / "ram_trend.npz").read_bytes()
     if sha256(payload).hexdigest() != RAM_SHA256:
         raise ValueError("RAM trend model checksum mismatch")

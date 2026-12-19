@@ -4,7 +4,7 @@ import logging
 from server import mcp
 from sqlalchemy import func, select
 
-from mona_core import model_registry as registry
+from mona_core.detectors import model_registry as registry
 from mona_core.config import celery_client
 from mona_core.db import SessionLocal, TrainedModel
 

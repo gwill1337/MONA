@@ -9,7 +9,11 @@ TASK_EXPIRES_SECONDS = 60
 
 app = Celery(
     "mona",
-    include=["mona_core.tasks", "mona_core.ml"],
+    include=[
+        "mona_core.tasks",
+        "mona_core.detectors.ml",
+        "mona_core.detectors.training",
+    ],
     broker=settings.redis_url,
     backend=settings.redis_url,
 )
