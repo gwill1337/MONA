@@ -1,8 +1,12 @@
+import logging
+import math
+import re
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from prometheus_client.core import REGISTRY, GaugeMetricFamily
-from sqlalchemy import select, tuple_
+from sqlalchemy import or_, select, tuple_
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from mona_core.db import Anomaly, Device, Metric, SessionLocal
@@ -13,37 +17,77 @@ from mona_core.security import (
 )
 
 router_prometheus = APIRouter()
+logger = logging.getLogger(__name__)
+
+OPENING_WINDOW = timedelta(minutes=3)
+# Bridge the 15 x 30 s episode merge gap plus one collection tick.
+CONFIRMATION_WINDOW = timedelta(minutes=8)
+_MEAN = re.compile(r" \(5 min mean (\d+(?:\.\d+)?)%\)$")
 
 
-class AnomalyCollector(object):
-    def collect(self):
-        gauge = GaugeMetricFamily(
+def _reason_means(explanation: str) -> dict[str, float]:
+    """Keep changing percentages out of labels, including on merged episodes."""
+    means = {}
+    for detail in explanation.split(" | "):
+        match = _MEAN.search(detail)
+        if match:
+            means[detail[: match.start()]] = float(match[1])
+        elif detail:
+            means[detail] = math.nan
+    return means
+
+
+class AnomalyCollector:
+    def describe(self):
+        # The registry calls describe at import time, before any database access.
+        yield GaugeMetricFamily(
             "mona_anomaly_active",
-            "Active ML anomalies detected in the last 3 minutes",
+            "An anomaly was recently detected or confirmed on this device.",
+            labels=["device"],
+        )
+        yield GaugeMetricFamily(
+            "mona_anomaly_reason_mean_percent",
+            "Five-minute mean at first detection of each reason, NaN if unavailable.",
             labels=["device", "reason"],
         )
+        yield GaugeMetricFamily(
+            "mona_anomaly_collection_success",
+            "Whether the most recent anomaly database query succeeded.",
+        )
 
-        db = SessionLocal()
-        try:
-            cutoff = datetime.now(UTC) - timedelta(minutes=0.2)
-
-            query = select(Anomaly).where(
-                Anomaly.timestamp >= cutoff.replace(tzinfo=None)
+    def collect(self):
+        active, reasons, success = self.describe()
+        now = datetime.now(UTC)
+        stmt = (
+            select(Anomaly.device, Anomaly.reason)
+            .where(
+                or_(
+                    Anomaly.detected_at.between(now - OPENING_WINDOW, now),
+                    Anomaly.last_hit_at.between(now - CONFIRMATION_WINDOW, now),
+                )
             )
-            recent_anomalies = db.execute(query).scalars().all()
-
+            .order_by(Anomaly.timestamp.desc(), Anomaly.id.desc())
+        )
+        try:
+            with SessionLocal() as db:
+                rows = db.execute(stmt).all()
+        except SQLAlchemyError:
+            logger.exception("Could not collect anomaly metrics")
+            success.add_metric([], 0)
+        else:
+            success.add_metric([], 1)
+            # Visibility windows can overlap. Only describe the latest episode.
             seen = set()
-            for a in recent_anomalies:
-                label_values = (a.device, a.reason)
-                if label_values not in seen:
-                    gauge.add_metric([a.device, a.reason], 1)
-                    seen.add(label_values)
-        except Exception as e:
-            print(f"Error in Prometheus AnomalyCollector: {e}")
-        finally:
-            db.close()
-
-        yield gauge
+            for device, explanation in rows:
+                if device in seen:
+                    continue
+                seen.add(device)
+                active.add_metric([device], 1)
+                for reason, mean in _reason_means(explanation).items():
+                    reasons.add_metric([device, reason], mean)
+        yield active
+        yield reasons
+        yield success
 
 
 try:

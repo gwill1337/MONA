@@ -364,10 +364,12 @@ kube-prometheus-stack:
     templateFiles:
       telegram.tmpl: |
         {{ define "telegram.custom.message" }}
-        {{ if eq .Status "firing" }} <b>ALERT: {{ .CommonLabels.alertname }}</b>{{ else }} <b>RECOVERED: {{ .CommonLabels.alertname }}</b>{{ end }}
+        {{ if eq .Status "firing" }}<b>ALERT: {{ .CommonLabels.alertname }}</b>
+        {{- else if eq .CommonLabels.alertname "MonaAnomalyDetected" }}<b>ALERT CLOSED: {{ .CommonLabels.alertname }}</b>
+        {{- else }}<b>RECOVERED: {{ .CommonLabels.alertname }}</b>{{ end }}
 
         {{ range .Alerts }}
-          <b>Device:</b> {{ .Labels.device }}
+          {{ with .Labels.device }}<b>Device:</b> {{ . }}{{ end }}
           <b>Reason:</b> {{ .Annotations.summary }}
           <b>Details:</b> {{ .Annotations.description }}
         {{ end }}

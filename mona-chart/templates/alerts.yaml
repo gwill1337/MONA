@@ -45,18 +45,30 @@ spec:
           annotations:
             summary: "PostgreSQL is down"
 
-        - alert: MonaMLAnomalyDetected
-          expr: mona_anomaly_active == 1
-          for: 10s
+        - alert: MonaAnomalyDetected
+          expr: max by (device) (mona_anomaly_active) == 1
+          keep_firing_for: 1m
           labels:
             severity: critical
           annotations:
-            summary: >
-              AI detected an anomaly on device
-              {{ "{{" }} $labels.device {{ "}}" }}
-            description: >
-              MONA detected an episode of CPU or RAM pressure.
-              Reason: {{ "{{" }} $labels.reason {{ "}}" }}
+            summary: 'MONA detected an anomaly on device {{`{{ $labels.device }}`}}'
+            # Keep the reasons in the description, outside the alert identity.
+            # NaN is the only mean that does not equal itself. Omit it for plain reasons.
+            description: >-
+              MONA detected an episode of CPU or RAM pressure. Reason:
+              {{`{{ range $i, $s := query (printf "max by (reason) (mona_anomaly_reason_mean_percent{device=%q})" $labels.device) | sortByLabel "reason" }}`}}
+              {{`{{- if $i }} | {{ end }}{{ $s.Labels.reason }}`}}
+              {{`{{- if eq $s.Value $s.Value }} (5 min mean {{ printf "%.1f" $s.Value }}%){{ end }}`}}
+              {{`{{- else }}details unavailable{{ end }}`}}
+
+        - alert: MonaAnomalyCollectorUnavailable
+          expr: max(mona_anomaly_collection_success) == 0 or absent(mona_anomaly_collection_success)
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: "MONA anomaly monitoring is unavailable"
+            description: "No API replica is reporting a successful anomaly query. Check API scrapes and database connectivity."
         # - alert: TestAlertAlwaysFiring
         #   expr: vector(1)
         #   for: 0m

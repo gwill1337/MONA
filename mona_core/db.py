@@ -212,6 +212,8 @@ class Anomaly(Base):
 
     __table_args__ = (
         Index("idx_anomalies_device_timestamp", "device", "timestamp"),
+        Index("idx_anomalies_detected_at", "detected_at"),
+        Index("idx_anomalies_last_hit_at", "last_hit_at"),
         UniqueConstraint("metric_id", name="uq_anomalies_metric_id"),
     )
 
