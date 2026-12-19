@@ -1,0 +1,84 @@
+# From the repository root, using Helm, yq v4 and promtool:
+# helm template mona ./mona-chart -n mona -s templates/alerts.yaml | yq '.spec' > tests/prometheus/rules.yml
+# promtool test rules tests/prometheus/alerts.test.yml
+rule_files: [rules.yml]
+evaluation_interval: 15s
+tests:
+  - interval: 15s
+    input_series:
+      - series: 'mona_anomaly_active{device="node",instance="api-a"}'
+        values: '1 1 stale _ _ _ _ _'
+      - series: 'mona_anomaly_active{device="node",instance="api-b"}'
+        values: '1 1 1 stale _ _ _ _'
+      - series: 'mona_anomaly_reason_mean_percent{device="node",instance="api-a",reason="CPU sustained pressure"}'
+        values: '97.3 97.3 stale'
+      - series: 'mona_anomaly_reason_mean_percent{device="node",instance="api-b",reason="CPU sustained pressure"}'
+        values: '97.3 97.3 97.3 stale'
+      - series: 'mona_anomaly_reason_mean_percent{device="node",instance="api-b",reason="RAM distributed growth"}'
+        values: '_ 91 91 stale'
+      - series: 'mona_anomaly_collection_success{instance="api-a"}'
+        values: '1 1 0 0 0 0 0 0'
+      - series: 'mona_anomaly_collection_success{instance="api-b"}'
+        values: '1 1 1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 0s
+        alertname: MonaAnomalyDetected
+        exp_alerts:
+          - exp_labels: {device: node, severity: critical}
+            exp_annotations:
+              summary: MONA detected an anomaly on device node
+              description: "MONA detected an episode of CPU or RAM pressure. Reason: CPU sustained pressure (5 min mean 97.3%)"
+      - eval_time: 30s
+        alertname: MonaAnomalyDetected
+        exp_alerts: &merged
+          - exp_labels: {device: node, severity: critical}
+            exp_annotations:
+              summary: MONA detected an anomaly on device node
+              description: "MONA detected an episode of CPU or RAM pressure. Reason: CPU sustained pressure (5 min mean 97.3%) | RAM distributed growth (5 min mean 91.0%)"
+      - eval_time: 1m
+        alertname: MonaAnomalyDetected
+        exp_alerts: *merged
+      - eval_time: 1m45s
+        alertname: MonaAnomalyDetected
+        exp_alerts: []
+      - eval_time: 1m45s
+        alertname: MonaAnomalyCollectorUnavailable
+        exp_alerts: []
+  - interval: 15s
+    input_series:
+      - series: 'mona_anomaly_active{device="a\"b"}'
+        values: '1 stale'
+      - series: 'mona_anomaly_reason_mean_percent{device="a\"b",reason="memory pressure"}'
+        values: 'NaN stale'
+      - series: 'mona_anomaly_collection_success'
+        values: '1 0 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 0s
+        alertname: MonaAnomalyDetected
+        exp_alerts:
+          - exp_labels: {device: 'a"b', severity: critical}
+            exp_annotations:
+              summary: MONA detected an anomaly on device a"b
+              description: "MONA detected an episode of CPU or RAM pressure. Reason: memory pressure"
+      - eval_time: 1m15s
+        alertname: MonaAnomalyCollectorUnavailable
+        exp_alerts: &unavailable
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: MONA anomaly monitoring is unavailable
+              description: No API replica is reporting a successful anomaly query. Check API scrapes and database connectivity.
+  - interval: 15s
+    input_series:
+      - series: 'mona_anomaly_active{device="node"}'
+        values: '1 stale'
+    alert_rule_test:
+      - eval_time: 0s
+        alertname: MonaAnomalyDetected
+        exp_alerts:
+          - exp_labels: {device: node, severity: critical}
+            exp_annotations:
+              summary: MONA detected an anomaly on device node
+              description: "MONA detected an episode of CPU or RAM pressure. Reason: details unavailable"
+      - eval_time: 1m
+        alertname: MonaAnomalyCollectorUnavailable
+        exp_alerts: *unavailable
