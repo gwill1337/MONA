@@ -79,6 +79,8 @@ class TestQueryPrometheus:
                 _series("pc1", "42.5"),
                 _series("pc2", "NaN"),
                 _series("pc3", "+Inf"),
+                _series("pc4", "-0.2"),
+                _series("pc5", "100.01"),
                 _series(None, "10"),
             )
         )

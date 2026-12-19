@@ -14,6 +14,7 @@ from sqlalchemy import (
     UniqueConstraint,
     column,
     create_engine,
+    delete,
     event,
     func,
     inspect,
@@ -50,6 +51,7 @@ class Device(Base):
     )
     name: Mapped[str] = mapped_column(unique=True)
     is_active: Mapped[bool] = mapped_column(default=True)
+    history_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Metric(Base):
@@ -81,10 +83,10 @@ class DetectionState(Base):
     """One restartable cursor per device history, independent of model storage."""
 
     __tablename__ = "detection_states"
-    first_metric_id: Mapped[int] = mapped_column(
-        ForeignKey("metrics.id", ondelete="CASCADE"), primary_key=True
+    device: Mapped[str] = mapped_column(primary_key=True)
+    first_metric_id: Mapped[int | None] = mapped_column(
+        ForeignKey("metrics.id", ondelete="SET NULL")
     )
-    device: Mapped[str] = mapped_column(index=True)
     boundary: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     metadata_bytes: Mapped[bytes] = mapped_column(LargeBinary)
     base: Mapped[bytes] = mapped_column(LargeBinary)
@@ -120,6 +122,8 @@ def invalidate_histories(db: Session, _context, _instances) -> None:
         at = at.replace(tzinfo=UTC) if at.tzinfo is None else at.astimezone(UTC)
         earliest[device] = min(earliest.get(device, at), at)
 
+    registrations = {row.name: row for row in db.new if isinstance(row, Device)}
+    moved = []
     for row in db.new:
         if isinstance(row, Metric):
             if row.timestamp is None:
@@ -134,16 +138,42 @@ def invalidate_histories(db: Session, _context, _instances) -> None:
         attrs = inspect(row).attrs
         old_device = attrs.device.history.deleted
         old_time = attrs.timestamp.history.deleted
+        if old_device:
+            moved.append(row.id)
         mark(
             old_device[0] if old_device else row.device,
             old_time[0] if old_time else row.timestamp,
         )
         if row not in db.deleted:
             mark(row.device, row.timestamp)
-    if not earliest:
+    if not earliest and not registrations:
         return
 
-    lock_histories(db, earliest.keys())
+    lock_histories(db, earliest.keys() | registrations.keys())
+    if registrations:
+        # Preserve old telemetry for display. Re-registering a name must
+        # not attach the previous machine's checkpoint or learned profile.
+        names = (
+            values(column("name", String))
+            .data([(name,) for name in registrations])
+            .cte("registrations")
+        )
+        reused = db.scalars(
+            select(names.c.name).where(
+                select(Metric.id).where(Metric.device == names.c.name).exists()
+                | select(DetectionState.device)
+                .where(DetectionState.device == names.c.name)
+                .exists()
+            )
+        ).all()
+        if reused:
+            db.execute(delete(DetectionState).where(DetectionState.device.in_(reused)))
+            for name in reused:
+                registrations[name].history_start = datetime.now(UTC)
+    if moved:
+        db.execute(
+            delete(DeviceProfile).where(DeviceProfile.first_metric_id.in_(moved))
+        )
     # A collection cycle shares one timestamp. Start with UPDATE so SQLite's
     # legacy driver opens a transaction even before the first metric INSERT.
     groups: dict[datetime, list[str]] = {}

@@ -231,6 +231,41 @@ def short_start(r, sig, level, yesterday, state):
     return pulse
 
 
+def recurrence_hit(r, state, y, v, i, t, f: Windows) -> bool:
+    """Check reminder, recurrence and overrun once a fixed shift qualifies."""
+    age = t - r.start
+    # Guard uses a local 24-sample sum starting at the first fixed shift.
+    begin = i - (t - r.short.t) - 23
+    if r.irregular or r.guard:
+        lo = max(begin, r.summed - t + i + 1) if r.summed is not None else begin
+        for j in range(lo, i + 1):
+            r.local_sum += float(y[j] * v[j])
+            r.recent.append(r.local_sum)
+        r.summed = t
+        r.recent = r.recent[-25:]
+        count = int(v[i - 23 : i + 1].sum())
+        avg = (r.local_sum - (r.recent[0] if len(r.recent) == 25 else 0)) / max(
+            1, count
+        )
+        visible = (
+            count >= 22 and (v[i - 23 : i + 1] & (y[i - 23 : i + 1] >= 86)).sum() >= 21
+        )
+        overdue = visible and age + 1 > r.escape and avg >= 90
+    else:
+        visible = False
+        avg = 0.0
+        overdue = False
+    fire = (
+        (r.due or overdue or (visible and avg >= 98))
+        if r.irregular
+        else f.fixed[i] and not f.yesterday[i]
+    )
+    if fire:
+        r.similar = True
+        state.reminders.append((t, r.short.mean))
+    return bool(fire or (r.guard and overdue))
+
+
 def active_tick(r, state, y, v, i, t, f: Windows) -> bool:
     """Supplement CPU at most once per run, respecting prior Hybrid hits."""
     _, _, dense, fixed, rise, hold, clip, yesterday, _ = f
@@ -248,37 +283,7 @@ def active_tick(r, state, y, v, i, t, f: Windows) -> bool:
             r, signature(y, v, i, t), float(local.mean()), yesterday[i], state
         )
     if r.short is not None and not r.similar:
-        # Guard uses a local 24-sample sum starting at the first fixed shift.
-        begin = i - (t - r.short.t) - 23
-        if r.irregular or r.guard:
-            lo = max(begin, r.summed - t + i + 1) if r.summed is not None else begin
-            for j in range(lo, i + 1):
-                r.local_sum += float(y[j] * v[j])
-                r.recent.append(r.local_sum)
-            r.summed = t
-            r.recent = r.recent[-25:]
-            count = int(v[i - 23 : i + 1].sum())
-            avg = (r.local_sum - (r.recent[0] if len(r.recent) == 25 else 0)) / max(
-                1, count
-            )
-            visible = (
-                count >= 22
-                and (v[i - 23 : i + 1] & (y[i - 23 : i + 1] >= 86)).sum() >= 21
-            )
-            overdue = visible and age + 1 > r.escape and avg >= 90
-        else:
-            visible = False
-            avg = 0.0
-            overdue = False
-        fire = (
-            (r.due or overdue or (visible and avg >= 98))
-            if r.irregular
-            else fixed[i] and not yesterday[i]
-        )
-        if fire:
-            r.similar = True
-            state.reminders.append((t, r.short.mean))
-        grouped = grouped or fire or (r.guard and overdue)
+        grouped = recurrence_hit(r, state, y, v, i, t, f) or grouped
     if r.sent or state.last_cpu >= a:
         return False
     limit = r.limit
@@ -311,6 +316,11 @@ class Context:
         self.state = State()
         self.x = np.empty((0, 2))
         self.v: np.ndarray = np.empty(0, bool)
+
+    def record_hits(self, hits: np.ndarray) -> None:
+        indices = np.flatnonzero(hits.any(axis=1))
+        if len(indices):
+            self.state.last_hit = self.state.tick - len(hits) + int(indices[-1])
 
     def push(
         self, x: np.ndarray, v: np.ndarray, h: np.ndarray
@@ -373,10 +383,7 @@ class Context:
         while s.pending and s.pending[0].last + 11 <= s.tick:
             recover(s, s.pending.pop(0), y, v, offset)
         prune(s, s.tick)
-        hits = np.flatnonzero(z.any(axis=1)) + tick
-
-        if len(hits):
-            s.last_hit = int(hits[-1])
+        self.record_hits(z)
         if drop:
             # Preserve causal fill across outages longer than the stored tail.
             dropped = np.flatnonzero(v[:drop])

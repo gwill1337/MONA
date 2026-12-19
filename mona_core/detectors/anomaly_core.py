@@ -72,7 +72,7 @@ def grid(rows, origin: float, size: int, *, offset: int = 0):
     sources = {}
     for row in rows:
         i = round((as_utc(row.timestamp).timestamp() - origin) / TICK) - offset
-        if 0 <= i < size:
+        if 0 <= i < size and 0 <= row.cpu <= 100 and 0 <= row.ram <= 100:
             data[i] = row.cpu, row.ram
             valid[i] = True
             sources[i] = row

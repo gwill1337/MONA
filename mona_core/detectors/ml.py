@@ -1,9 +1,8 @@
 """Chunked inference and persistence of CPU / RAM episode openings."""
 
 import logging
-from collections import defaultdict
+from collections import defaultdict, deque
 from datetime import UTC, datetime, timedelta
-from hashlib import sha256
 
 from celery import group
 from sqlalchemy import String, column, func, select, true, values
@@ -15,6 +14,7 @@ from mona_core.celery_conf import TASK_EXPIRES_SECONDS, app
 from mona_core.db import (
     Anomaly,
     DetectionState,
+    Device,
     DeviceProfile,
     Metric,
     SessionLocal,
@@ -32,6 +32,7 @@ logger = logging.getLogger(__name__)
 AUTO_CHUNK_SIZE = 50
 USER_MODEL_CHUNK_SIZE = 200
 HISTORY_POINTS = 180
+DATA_ERRORS = (ValueError, ArithmeticError, IndexError)
 
 
 def _fetch_chunk_metrics(db: Session, devices: list[str]) -> dict[str, list]:
@@ -91,20 +92,27 @@ def _device_histories(db: Session, devices: list[str]) -> dict:
     requested = (
         values(column("device", String)).data([(d,) for d in devices]).cte("requested")
     )
+    start = Device.history_start
     first = (
         select(Metric.id)
-        .where(Metric.device == requested.c.device)
+        .where(
+            Metric.device == requested.c.device,
+            start.is_(None) | (Metric.timestamp >= start),
+        )
         .order_by(Metric.timestamp, Metric.id)
         .limit(1)
-        .correlate(requested)
+        .correlate(requested, Device)
         .scalar_subquery()
     )
     latest_episode = (
         select(Anomaly.id)
-        .where(Anomaly.device == requested.c.device)
+        .where(
+            Anomaly.device == requested.c.device,
+            start.is_(None) | (Anomaly.timestamp >= start),
+        )
         .order_by(Anomaly.timestamp.desc(), Anomaly.id.desc())
         .limit(1)
-        .correlate(requested)
+        .correlate(requested, Device)
         .scalar_subquery()
     )
     stmt = (
@@ -113,10 +121,12 @@ def _device_histories(db: Session, devices: list[str]) -> dict:
             Anomaly,
             Metric.id,
             Metric.timestamp,
+            start,
             DeviceProfile.training_day,
             DeviceProfile.profile,
         )
         .select_from(requested)
+        .outerjoin(Device, Device.name == requested.c.device)
         .join(Metric, Metric.id == first)
         .outerjoin(DeviceProfile, DeviceProfile.first_metric_id == Metric.id)
         .outerjoin(Anomaly, Anomaly.id == latest_episode)
@@ -188,7 +198,7 @@ def _advance_history(db, history, rows, cutoff, profile, switch, state):
     model = Context()
     if state is None:
         state = DetectionState(first_metric_id=history.id, device=device)
-    elif state.invalidated:
+    elif state.invalidated or state.first_metric_id != history.id:
         # Corrections rebuild future decisions without republishing past incidents.
         cutoff = max(cutoff, as_utc(state.boundary).timestamp())
     else:
@@ -229,7 +239,7 @@ def _advance_history(db, history, rows, cutoff, profile, switch, state):
                 )
                 .where(
                     Metric.device == device,
-                    Metric.timestamp >= datetime.fromtimestamp(left, UTC),
+                    Metric.timestamp >= datetime.fromtimestamp(max(origin, left), UTC),
                     Metric.timestamp
                     <= min(
                         as_utc(latest.timestamp), datetime.fromtimestamp(right, UTC)
@@ -247,6 +257,7 @@ def _advance_history(db, history, rows, cutoff, profile, switch, state):
                 previous=history.Anomaly,
                 context=model,
                 stop=end,
+                resume=True,
             )
         )
     snap = Snapshot(
@@ -255,17 +266,10 @@ def _advance_history(db, history, rows, cutoff, profile, switch, state):
         origin=origin,
         cadence=TICK,
         source_id=latest.id,
-        profile=sha256(
-            profile.trees.tobytes()
-            + profile.habitual.tobytes()
-            + str(profile.origin).encode()
-        ).hexdigest()
-        if profile
-        else "initial",
         switch=switch,
         state=model.state,
     )
-    state.device = device
+    state.first_metric_id = history.id
     state.invalidated = False
     save(state, snap, model, stop - start)
     db.add(state)
@@ -280,9 +284,61 @@ def _detect_chunk(
     *,
     load_user: bool = False,
 ) -> dict:
-    lock_histories(db, devices)
+    """Run current histories together and recover stale histories independently."""
     if load_user:
         record = get_active(db)
+    manual = {}
+    trained_at = None
+    if record is not None and set(devices).intersection(record.trained_devices):
+        try:
+            manual = load_model(record.model_data, record.trained_devices)
+            trained_at = as_utc(record.trained_at)
+        except Exception:
+            logger.exception("Invalid manual profiles, using auto mode")
+            manual = {}
+
+    failed = []
+    checked = inserted = 0
+    modes: set[str] = set()
+    batches = deque([devices])
+    while batches:
+        batch = batches.popleft()
+        try:
+            count, saved, used, deferred = _process_batch(
+                db, batch, cutoff_new, manual, trained_at
+            )
+        except DATA_ERRORS:
+            db.rollback()
+            if len(devices) <= 1:
+                raise
+            if len(batch) == 1:
+                logger.exception("Invalid detection data for %s", batch[0])
+                failed.append(batch[0])
+                continue
+            logger.exception("Retrying detection one device at a time")
+            batches.extend([device] for device in batch)
+            continue
+        checked += count
+        inserted += saved
+        modes.update(used)
+        batches.extend([device] for device in deferred)
+    return {
+        "status": ("partial" if checked else "error") if failed else "ok",
+        **({"failed_devices": failed} if failed else {}),
+        "mode": "mixed" if len(modes) > 1 else next(iter(modes), "auto"),
+        "devices_checked": checked,
+        "anomalies_found": inserted,
+    }
+
+
+def _process_batch(
+    db: Session,
+    devices: list[str],
+    cutoff_new: float,
+    manual: dict[str, Profile],
+    trained_at: datetime | None,
+) -> tuple[int, int, set[str], list[str]]:
+    lock_histories(db, devices)
     by_device = _fetch_chunk_metrics(db, devices)
     active = {
         device: rows
@@ -292,27 +348,17 @@ def _detect_chunk(
     histories = _device_histories(db, list(active))
     states = (
         {
-            row.first_metric_id: row
+            row.device: row
             for row in db.scalars(
                 select(DetectionState)
-                .where(
-                    DetectionState.first_metric_id.in_(
-                        [h.id for h in histories.values()]
-                    )
-                )
+                .where(DetectionState.device.in_(list(histories)))
                 .execution_options(populate_existing=True)
             )
         }
         if histories
         else {}
     )
-    manual = {}
-    if record is not None and set(active).intersection(record.trained_devices):
-        try:
-            manual = load_model(record.model_data, record.trained_devices)
-        except Exception:
-            logger.exception("Invalid manual profiles, using auto mode")
-
+    deferred = []
     modes: set[str] = set()
     candidates: list[dict] = []
     devices_checked = 0
@@ -322,18 +368,40 @@ def _detect_chunk(
         history = histories.get(device)
         if history is None:
             continue
-        if device in manual and record is not None:
+        if history.history_start is not None:
+            start = as_utc(history.history_start)
+            rows = [row for row in rows if as_utc(row.timestamp) >= start]
+            if not rows:
+                continue
+        state = states.get(device)
+        # Release the batch locks before doing an unbounded replay. Each
+        # deferred device re-reads its inputs under its own transaction lock.
+        if len(devices) > 1 and (
+            state is None
+            or state.invalidated
+            or state.first_metric_id != history.id
+            or (as_utc(rows[-1].timestamp) - as_utc(state.boundary)).total_seconds()
+            > HISTORY_POINTS * TICK
+        ):
+            deferred.append(device)
+            continue
+        if (
+            device in manual
+            and trained_at is not None
+            and (
+                history.history_start is None
+                or trained_at >= as_utc(history.history_start)
+            )
+        ):
             profile = manual[device]
-            switch = as_utc(record.trained_at).timestamp()
+            switch = trained_at.timestamp()
             modes.add("user_model")
         else:
             profile, switch = _auto_profile(db, history, rows[-1].timestamp)
             modes.add("auto")
         devices_checked += 1
         candidates.extend(
-            _advance_history(
-                db, history, rows, cutoff_new, profile, switch, states.get(history.id)
-            )
+            _advance_history(db, history, rows, cutoff_new, profile, switch, state)
         )
 
     inserted_count = 0
@@ -353,12 +421,7 @@ def _detect_chunk(
         )
 
     db.commit()
-    return {
-        "status": "ok",
-        "mode": "mixed" if len(modes) > 1 else next(iter(modes), "auto"),
-        "devices_checked": devices_checked,
-        "anomalies_found": inserted_count,
-    }
+    return devices_checked, inserted_count, modes, deferred
 
 
 @app.task(name="ml.detect_chunk")

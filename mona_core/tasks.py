@@ -1,7 +1,6 @@
 """Metric collection task."""
 
 import logging
-import math
 import os
 from datetime import UTC, datetime
 
@@ -74,7 +73,7 @@ def _query_prometheus(
         for series in series_list:
             job = series["metric"].get("job")
             value = float(series["value"][1])
-            if job and math.isfinite(value):
+            if job and 0 <= value <= 100:
                 values[job] = value
         return values
     except (httpx2.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:

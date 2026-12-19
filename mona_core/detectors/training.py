@@ -8,7 +8,7 @@ import numpy as np
 from sqlalchemy import select
 
 from mona_core.celery_conf import app
-from mona_core.db import Anomaly, Metric, SessionLocal, TrainedModel
+from mona_core.db import Anomaly, Device, Metric, SessionLocal, TrainedModel
 from mona_core.detectors import model_registry
 from mona_core.detectors.anomaly_core import (
     TICK,
@@ -43,8 +43,12 @@ def train_model_task(hours: float, note: str = "", activate: bool = True):
                 Metric.timestamp,
                 Metric.cpu,
                 Metric.ram,
+                Device.history_start,
             )
+            .outerjoin(Device, Device.name == Metric.device)
             .where(
+                Device.history_start.is_(None)
+                | (Metric.timestamp >= Device.history_start),
                 Metric.timestamp >= since,
                 Metric.timestamp < end,
                 Metric.device.is_not(None),
@@ -65,10 +69,13 @@ def train_model_task(hours: float, note: str = "", activate: bool = True):
                 + 1,
             )
             data, valid, sources = grid(device_rows, origin, size)
+            earliest = since - timedelta(minutes=5)
+            if device_rows[0].history_start is not None:
+                earliest = max(earliest, as_utc(device_rows[0].history_start))
             anomaly_times = db.scalars(
                 select(Anomaly.timestamp).where(
                     Anomaly.device == device_name,
-                    Anomaly.timestamp >= since - timedelta(minutes=5),
+                    Anomaly.timestamp >= earliest,
                 )
             ).all()
             excluded = known_anomaly_mask(

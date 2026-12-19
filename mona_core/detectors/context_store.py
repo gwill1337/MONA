@@ -17,13 +17,12 @@ SAMPLE = np.dtype([("values", "<f8", (2,)), ("valid", "u1")])
 
 
 class Snapshot(Record):
-    version: Literal[1] = 1
+    version: Literal[2] = 2
     device: str
     first_id: int
     origin: float
     cadence: int
     source_id: int
-    profile: str
     switch: float | None
     state: State
 

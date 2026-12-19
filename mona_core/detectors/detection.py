@@ -239,9 +239,17 @@ def advance(context: Context, data, valid, origin, profile, switch):
         else ages
     )
     cpu, cpu_reason = _cpu(h, seen, profile, slots, warm)
-    ram, ram_reason = _ram(h, seen, ages, profile, slots, warm)
-    base = np.column_stack((cpu, ram))[WARMUP:]
+    # Context uses only CPU base hits and independently owns high-background
+    # RAM. Mixed batches keep the complete confirmation and warm-up windows.
+    base = np.zeros_like(data, dtype=bool)
+    base[:, 0] = cpu[WARMUP:]
     final, high = context.push(data, valid, base)
+    if high.all():
+        ram_reason = np.full(len(ages), "")
+    else:
+        ram, ram_reason = _ram(h, seen, ages, profile, slots, warm)
+        final[~high, 1] = ram[WARMUP:][~high]
+        context.record_hits(final)
     contextual = np.column_stack((final[:, 0] & ~base[:, 0], high))
     return (
         final,
@@ -263,6 +271,7 @@ def detect(
     previous=None,
     context: Context | None = None,
     stop: int | None = None,
+    resume: bool = False,
 ):
     """Consume one aligned batch. Replays before cutoff seed state without opening."""
     if context is None:
@@ -279,7 +288,6 @@ def detect(
     if not sources:
         context.push(data, valid, np.zeros_like(data, dtype=bool))
         return []
-    prior_hit = context.state.last_hit
     final, contextual, h, warm, cpu_reason, ram_reason = advance(
         context, data, valid, origin, profile, switch
     )
@@ -288,6 +296,13 @@ def detect(
     ages = np.arange(first, stop)
     cpu, ram = final.T
     hits = np.flatnonzero(cpu | ram)
+    if resume:
+        # Replayed, unpublished hits cannot own an episode. Only a stored
+        # opening can absorb fresh evidence across the publication boundary.
+        hits = np.asarray(
+            [i for i in hits if as_utc(sources[i].timestamp).timestamp() >= cutoff],
+            dtype=int,
+        )
     result = []
     previous_slot = None
     if previous is not None and previous.last_hit_at is not None:
@@ -305,10 +320,7 @@ def detect(
         extending = previous_slot is not None and ages[i] <= previous_slot + MERGE_TICKS
         if extending and ages[segment[-1]] <= previous_slot:
             continue
-        if not extending and (
-            ages[i] <= prior_hit + MERGE_TICKS
-            or as_utc(row.timestamp).timestamp() < cutoff
-        ):
+        if not extending and as_utc(row.timestamp).timestamp() < cutoff:
             continue
 
         explanation = previous.reason if extending else ""

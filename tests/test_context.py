@@ -62,7 +62,6 @@ def test_restart_recurrence_and_outage():
             origin=0.0,
             cadence=TICK,
             source_id=end,
-            profile="initial",
             switch=None,
             state=model.state,
         )
@@ -250,3 +249,226 @@ def test_metric_changes_invalidate_old_and_new_histories(db_session):
     db.delete(row)
     db.commit()
     assert invalid() == {"b"}
+
+
+def test_invalid_percentages_are_missing_not_filled_measurements(db_session):
+    db = db_session
+    db.add_all(sample(i, 0 if i < 60 else 93) for i in range(85) if i not in (5, 7))
+    db.add_all([sample(5, -0.2), sample(7, ram=100.01)])
+    db.commit()
+    assert run(db, 84) == 1
+    _, model = restore(db.query(DetectionState).one(), START.timestamp())
+    assert not model.v[5] and not model.v[7]
+    assert model.v[6] and model.x[6, 0] == 0
+
+
+def test_device_failure_does_not_advance_its_cursor_or_lose_other_hits(
+    db_session, monkeypatch
+):
+    from mona_core.detectors import ml
+
+    db = db_session
+    for name in ("a", "b"):
+        for i in range(100):
+            row = sample(i)
+            row.device = name
+            db.add(row)
+    db.commit()
+    # Establish valid checkpoints so the failure occurs inside a shared batch.
+    _detect_chunk(db, ["a", "b"], sample(89).timestamp.timestamp())
+    for name in ("a", "b"):
+        for i in range(100, 125):
+            row = sample(i, 100)
+            row.device = name
+            db.add(row)
+    db.commit()
+    original = ml._advance_history
+
+    def fail_after_update(db, history, *args):
+        result = original(db, history, *args)
+        if history.device == "b":
+            raise ValueError("bad history")
+        return result
+
+    with monkeypatch.context() as m:
+        m.setattr(ml, "_advance_history", fail_after_update)
+        result = _detect_chunk(db, ["a", "b"], sample(114).timestamp.timestamp())
+    assert result["status"] == "partial"
+    assert result["failed_devices"] == ["b"]
+    assert db.query(Anomaly).one().device == "a"
+    assert restore(db.get(DetectionState, "a"), START.timestamp())[1].state.tick == 125
+    assert restore(db.get(DetectionState, "b"), START.timestamp())[1].state.tick == 100
+    assert (
+        _detect_chunk(db, ["a", "b"], sample(114).timestamp.timestamp())[
+            "anomalies_found"
+        ]
+        == 1
+    )
+    assert db.query(Anomaly).count() == 2
+
+
+@pytest.mark.parametrize("same_batch", [True, False])
+def test_late_replay_opens_only_on_new_evidence(db_session, same_batch):
+    db = db_session
+    db.add_all(sample(i, ram=96 if i < 600 else 100) for i in range(605) if i != 602)
+    db.commit()
+    assert run(db, 604) == 0
+    db.add(sample(602, ram=100))
+    db.commit()
+    if not same_batch:
+        assert run(db, 604) == 0
+    db.add_all(sample(i, ram=100) for i in range(605, 610))
+    db.commit()
+    assert run(db, 609) == 1
+    assert as_utc(db.query(Anomaly).one().timestamp) == sample(605).timestamp
+    db.add(sample(300, ram=94))
+    db.add(sample(610, ram=100))
+    db.commit()
+    assert run(db, 610) == 0
+    assert as_utc(db.query(Anomaly).one().last_hit_at) == sample(610).timestamp
+
+
+@pytest.mark.parametrize("change", ["prepend", "delete", "move"])
+def test_change_first_metric_keeps_publication_boundary(db_session, change):
+    db = db_session
+    db.connection().exec_driver_sql("PRAGMA foreign_keys=ON")
+    db.add_all(sample(i, ram=96 if i < 600 else 100) for i in range(605) if i != 602)
+    db.commit()
+    assert run(db, 604) == 0
+    first = db.query(Metric).order_by(Metric.timestamp).first()
+    if change == "prepend":
+        db.add(sample(-1, ram=96))
+    elif change == "delete":
+        db.delete(first)
+    else:
+        first.device = "second"
+    db.add(sample(602, ram=100))
+    db.commit()
+    assert run(db, 604) == 0
+    state = db.query(DetectionState).filter_by(device="a").one()
+    assert (
+        state.first_metric_id
+        == db.query(Metric).filter_by(device="a").order_by(Metric.timestamp).first().id
+    )
+    db.add(sample(605, ram=100))
+    db.commit()
+    assert run(db, 605) == 1
+
+
+def test_reused_name_starts_a_new_device_history(db_session):
+    from mona_core.db import Device
+    from mona_core.detectors.training import train_model_task
+
+    db = db_session
+    old = Device(name="a", ip="192.0.2.1")
+    db.add(old)
+    db.commit()
+    now = datetime.now(UTC)
+    db.add_all(
+        Metric(device="a", timestamp=now - timedelta(seconds=30 * i), cpu=20, ram=96)
+        for i in range(1, 601)
+    )
+    db.commit()
+    _detect_chunk(db, ["a"], now.timestamp() - 300)
+    db.delete(old)
+    db.commit()
+    db.add(Device(name="a", ip="192.0.2.2"))
+    db.commit()
+    assert train_model_task(24)["status"] == "error"
+    fresh = datetime.now(UTC)
+    db.add_all(
+        Metric(device="a", timestamp=fresh + timedelta(seconds=30 * i), cpu=20, ram=100)
+        for i in range(5)
+    )
+    db.commit()
+    profile = Profile(
+        np.zeros((2, 32, 7, 5)), np.zeros((2, DAY), bool), now.timestamp()
+    )
+    old_model = TrainedModel(
+        trained_devices=["a"], model_data=dump_model({"a": profile}), trained_at=now
+    )
+    result = _detect_chunk(db, ["a"], now.timestamp() - 300, old_model)
+    assert result["mode"] == "auto"
+    assert result["anomalies_found"] == 0
+    _, model = restore(db.query(DetectionState).one(), fresh.timestamp())
+    assert model.state.tick == 5
+    assert db.query(Metric).count() == 605
+
+
+def test_checkpoint_rekey_migration_preserves_latest_boundary():
+    root = Path(__file__).resolve().parents[1] / "alembic/versions"
+    first = runpy.run_path(str(root / "ab821e3ad420_detection_states.py"))
+    second = runpy.run_path(str(root / "e4912af70c61_context_lifetimes.py"))
+    with (
+        create_engine("sqlite://").begin() as conn,
+        Operations.context(MigrationContext.configure(conn)),
+    ):
+        sql = conn.exec_driver_sql
+        sql("PRAGMA foreign_keys=ON")
+        sql("CREATE TABLE devices (id INTEGER PRIMARY KEY)")
+        sql("CREATE TABLE metrics (id INTEGER PRIMARY KEY)")
+        sql("INSERT INTO metrics VALUES (1),(2),(3)")
+        first["upgrade"]()
+        for i, device in [(1, "a"), (2, "a"), (3, "b")]:
+            sql(
+                "INSERT INTO detection_states VALUES (?, ?, ?, X'00', X'01', X'02', X'03', 2, 0)",
+                (i, device, f"2025-01-0{i}"),
+            )
+        second["upgrade"]()
+        assert (
+            sql("SELECT count(*) FROM detection_states WHERE invalidated").scalar() == 2
+        )
+        assert sql(
+            "SELECT first_metric_id, base FROM detection_states ORDER BY device"
+        ).all() == [(2, bytes([1])), (3, bytes([1]))]
+        sql("DELETE FROM metrics WHERE id=2")
+        assert (
+            sql(
+                "SELECT first_metric_id FROM detection_states WHERE device='a'"
+            ).scalar_one()
+            is None
+        )
+        second["downgrade"]()
+        assert sql("SELECT device FROM detection_states").all() == [("b",)]
+        first["downgrade"]()
+
+
+def test_replays_release_locks_between_histories(db_session, monkeypatch):
+    from mona_core.detectors import ml
+
+    db = db_session
+    for name in ("a", "b", "c"):
+        for i in range(200):
+            row = sample(i)
+            row.device = name
+            db.add(row)
+    db.commit()
+    run(db, 199)
+    calls = []
+    real = ml._advance_history
+
+    def watch(db, history, *args):
+        calls.append((history.device, db.get_transaction()))
+        return real(db, history, *args)
+
+    monkeypatch.setattr(ml, "_advance_history", watch)
+    result = _detect_chunk(db, ["a", "b", "c"], sample(190).timestamp.timestamp())
+    assert result["devices_checked"] == 3
+    assert calls[0][0] == "a"
+    assert len({tx for _, tx in calls}) == 3
+    calls.clear()
+    _detect_chunk(db, ["a", "b", "c"], sample(190).timestamp.timestamp())
+    assert len({tx for _, tx in calls}) == 1
+
+
+def test_stable_high_background_skips_unused_ram_scorers(monkeypatch):
+    from mona_core.detectors import detection
+
+    x = np.tile([30.0, 90.0], (600, 1))
+    profile = Profile(np.zeros((2, 32, 7, 5)), np.zeros((2, DAY), bool), 0.0)
+    model = Context()
+    advance(model, x, np.ones(len(x), bool), 0.0, profile, 0.0)
+    monkeypatch.setattr(detection, "_ram", lambda *_: pytest.fail("redundant scoring"))
+    x[-10:, 1] = 100
+    hits = advance(model, x, np.ones(len(x), bool), 0.0, profile, 0.0)[0]
+    assert hits[-1, 1]
