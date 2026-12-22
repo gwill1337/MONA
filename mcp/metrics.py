@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from mona_core.db import Anomaly, Metric, SessionLocal
 
 
-@mcp.tool()
+@mcp.tool(tags={"read"})
 def get_device_metrics(
     device: str,
     limit: int = 50,
@@ -91,7 +91,7 @@ def get_device_metrics(
             ensure_ascii=False,
         )
 
-@mcp.tool()
+@mcp.tool(tags={"read"})
 def get_mona_anomalies(
     device: str | None = None,
     limit: int = 50,

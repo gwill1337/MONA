@@ -10,7 +10,7 @@ from mona_core.validators import DeviceCreate
 
 logger = logging.getLogger(__name__)
 
-@mcp.tool()
+@mcp.tool(tags={"read"})
 def get_mona_devices() -> str:
     """Get mona devices from database"""
     with SessionLocal() as session:
@@ -24,7 +24,7 @@ def get_mona_devices() -> str:
             ensure_ascii=False,
         )
 
-@mcp.tool()
+@mcp.tool(tags={"write"})
 def add_mona_device(name: str, ip: str, is_active: bool = True) -> MessageResponse:
     """Add a new device to the MONA database."""
     try:
@@ -51,7 +51,7 @@ def add_mona_device(name: str, ip: str, is_active: bool = True) -> MessageRespon
             session.rollback()
             return MessageResponse(status="error", message="Server Error 500")
 
-@mcp.tool()
+@mcp.tool(tags={"write"})
 def remove_mona_device(ip: str) -> MessageResponse:
     """Remove a device from the MONA database."""
     with SessionLocal() as session:

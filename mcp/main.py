@@ -4,10 +4,8 @@ import metrics  # noqa: F401 E402
 import ml  # noqa: F401 E402
 import prompts  # noqa: F401 E402
 import resources  # noqa: F401 E402
-from auth import ApiKeyAuthMiddleware
-from starlette.middleware import Middleware
 from server import mcp
 
 import prometheus  # noqa: F401 E402
 
-app = mcp.http_app(transport="sse", middleware=[Middleware(ApiKeyAuthMiddleware)])
+app = mcp.http_app(transport="sse")

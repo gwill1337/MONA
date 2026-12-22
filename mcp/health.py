@@ -14,7 +14,7 @@ PROMETHEUS_URL = os.getenv(
     "http://prometheus:9090",
 )
 
-@mcp.tool()
+@mcp.tool(tags={"read"})
 def get_mona_health() -> str:
     """Check the availability of MONA API and Prometheus."""
     services = {

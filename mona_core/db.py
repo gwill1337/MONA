@@ -17,6 +17,7 @@ from sqlalchemy import (
     create_engine,
     delete,
     event,
+    false,
     func,
     inspect,
     select,
@@ -268,6 +269,7 @@ class ApiKey(Base):
     id: Mapped[int_pk]
     key_hash: Mapped[str]
     name: Mapped[str]
+    write_access: Mapped[bool] = mapped_column(default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )

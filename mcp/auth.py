@@ -1,33 +1,35 @@
 import hashlib
 
+from fastmcp.server.auth import AccessToken, AuthContext, TokenVerifier
+from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
-from starlette.responses import JSONResponse
 
 from mona_core.db import ApiKey, SessionLocal
 
 
-def _is_valid(token: str) -> bool:
-    key_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
-    with SessionLocal() as session:
-        return session.query(ApiKey).filter_by(key_hash=key_hash).first() is not None
+class ApiKeyVerifier(TokenVerifier):
+    async def verify_token(self, token: str) -> AccessToken | None:
+        return await run_in_threadpool(self._lookup, token)
+
+    @staticmethod
+    def _lookup(token: str) -> AccessToken | None:
+        key_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        with SessionLocal() as session:
+            key = session.scalar(select(ApiKey).where(ApiKey.key_hash == key_hash))
+            if key is None:
+                return None
+            # The MCP transport binds each SSE session to this key's identity.
+            return AccessToken(
+                token=token,
+                client_id=f"mona-key-{key.id}",
+                scopes=["read", "write"] if key.write_access else ["read"],
+            )
 
 
-class ApiKeyAuthMiddleware:
-    def __init__(self, app):
-        self.app = app
-
-    async def __call__(self, scope, receive, send):
-        if scope["type"] != "http":
-            await self.app(scope, receive, send)
-            return
-
-        headers = {k.decode().lower(): v.decode() for k, v in scope["headers"]}
-        auth = headers.get("authorization", "")
-        token = auth.removeprefix("Bearer ").strip() if auth.startswith("Bearer ") else ""
-
-        if not token or not await run_in_threadpool(_is_valid, token):
-            response = JSONResponse({"error": "Missing or invalid API key"}, status_code=401)
-            await response(scope, receive, send)
-            return
-
-        await self.app(scope, receive, send)
+def can_access(ctx: AuthContext) -> bool:
+    if ctx.token is None:
+        return False
+    if ctx.tool is None:
+        return "read" in ctx.token.scopes  # Documentation and prompt templates.
+    required = ctx.tool.tags & {"read", "write"}
+    return bool(required) and required.issubset(ctx.token.scopes)

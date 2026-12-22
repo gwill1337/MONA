@@ -24,7 +24,7 @@ def _model_dict(m: TrainedModel) -> dict:
     }
 
 
-@mcp.tool()
+@mcp.tool(tags={"write"})
 def train_anomaly_model(
     hours: float = 24.0,
     note: str = "Trained via MCP AI",
@@ -76,7 +76,7 @@ def train_anomaly_model(
     )
 
 
-@mcp.tool()
+@mcp.tool(tags={"read"})
 def get_task_status(task_id: str) -> str:
     """Get the state of a background task (e.g. model training).
 
@@ -98,7 +98,7 @@ def get_task_status(task_id: str) -> str:
         )
 
 
-@mcp.tool()
+@mcp.tool(tags={"read"})
 def get_model_info() -> str:
     """Get metadata about the ACTIVE MONA model (the one anomaly detection uses).
 
@@ -127,7 +127,7 @@ def get_model_info() -> str:
         }, ensure_ascii=False)
 
 
-@mcp.tool()
+@mcp.tool(tags={"read"})
 def list_models() -> str:
     """List all saved manually trained models, newest first.
 
@@ -141,7 +141,7 @@ def list_models() -> str:
         )
 
 
-@mcp.tool()
+@mcp.tool(tags={"write"})
 def activate_model(model_id: int) -> str:
     """Make a saved model the active one used by anomaly detection.
 
@@ -166,7 +166,7 @@ def activate_model(model_id: int) -> str:
     return json.dumps({"status": "ok", "message": f"Model {model_id} activated"})
 
 
-@mcp.tool()
+@mcp.tool(tags={"write"})
 def deactivate_model() -> str:
     """Switch anomaly detection to auto-mode. Saved models are kept.
 

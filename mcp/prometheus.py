@@ -6,7 +6,7 @@ from server import mcp
 
 MONA_API_URL = os.getenv("MONA_API_URL", "http://api:30082")
 
-@mcp.tool()
+@mcp.tool(tags={"read"})
 def get_prometheus_targets() -> str:
     """Get configured Prometheus scrape targets from MONA."""
     try:

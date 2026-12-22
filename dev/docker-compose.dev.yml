@@ -59,11 +59,11 @@ services:
       - "30082:8000"
     volumes:
       - ..:/app
-      - api_venv:/app/.venv
+      - mcp_venv:/app/.venv
     working_dir: /app/mcp
-    command: uv run uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+    command: uv run --frozen --no-default-groups --group mcp --group worker uvicorn main:app --host 0.0.0.0 --port 8000 --reload
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:30082/sse')"]
+      test: ["CMD", "python", "-c", "import http.client; c = http.client.HTTPConnection('127.0.0.1', 8000, timeout=3); c.request('GET', '/sse'); raise SystemExit(c.getresponse().status != 401)"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -238,6 +238,8 @@ volumes:
     name: mona_redisdata_dev
   api_venv:
     name: mona_api_venv_dev
+  mcp_venv:
+    name: mona_mcp_venv_dev
   react_node_modules:
     name: mona_react_node_modules_dev
   prometheus-data:
