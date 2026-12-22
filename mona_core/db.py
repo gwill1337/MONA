@@ -1,6 +1,7 @@
 from collections.abc import Collection
 from datetime import UTC, datetime
 from typing import Annotated, Literal
+from uuid import UUID, uuid4
 
 import bcrypt
 from sqlalchemy import (
@@ -22,6 +23,8 @@ from sqlalchemy import (
     update,
     values,
 )
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.mutable import MutableDict
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 from mona_core.config import settings
@@ -267,4 +270,26 @@ class ApiKey(Base):
     name: Mapped[str]
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
+
+
+class Agent(Base):
+    __tablename__ = "agents"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    name: Mapped[str]
+    provider: Mapped[str]
+    model: Mapped[str | None]
+    prompt: Mapped[str] = mapped_column(default="")
+    settings: Mapped[dict[str, object]] = mapped_column(
+        MutableDict.as_mutable(JSON().with_variant(JSONB(), "postgresql")), default=dict
+    )
+    enabled: Mapped[bool] = mapped_column(default=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
     )
