@@ -2,13 +2,14 @@ import React, { useState } from "react";
 import { apiFetch, ApiError } from "../api";
 import { AlertCircle, Plus } from "lucide-react";
 import { McpDocs } from "../components/McpDocs";
+import { Toggle } from "../components/Toggle";
 import { Callout, CodeBlock } from "../components/docs/ui";
 
 interface CreateKeyResponse {
     id: number;
     apiKey: string;
     name: string;
-    createdAt?: string;
+    write_access: boolean;
 }
 
 const focusRing =
@@ -16,21 +17,22 @@ const focusRing =
 
 export const MCP: React.FC = () => {
     const [keyName, setKeyName] = useState<string>("Claude Desktop Key");
-    const [apiKey, setApiKey] = useState<string | null>(null);
+    const [writeAccess, setWriteAccess] = useState(false);
+    const [created, setCreated] = useState<CreateKeyResponse | null>(null);
     const [loading, setLoading] = useState<boolean>(false);
     const [error, setError] = useState<string | null>(null);
 
     const handleGenerateKey = async () => {
         setLoading(true);
         setError(null);
-        setApiKey(null);
+        setCreated(null);
         try {
             const data = await apiFetch<CreateKeyResponse>("/mcp", {
                 method: "POST",
-                data: { name: keyName },
+                data: { name: keyName, write_access: writeAccess },
             });
 
-            setApiKey(data.apiKey);
+            setCreated(data);
         } catch (err) {
             if (err instanceof ApiError) {
                 setError(err.message);
@@ -53,7 +55,7 @@ export const MCP: React.FC = () => {
                             MCP API keys
                         </h1>
                         <p className="text-neutral-400 text-sm mt-1">
-                            Generate and manage secure authentication keys for Claude and MCP integrations
+                            Generate a key for each client that connects to MONA MCP.
                         </p>
                     </header>
 
@@ -68,6 +70,7 @@ export const MCP: React.FC = () => {
                         <input
                             id="mcp-key-name"
                             type="text"
+                            disabled={loading}
                             value={keyName}
                             onChange={(e) => setKeyName(e.target.value)}
                             placeholder="e.g. Claude Desktop"
@@ -76,6 +79,21 @@ export const MCP: React.FC = () => {
                         <p className="text-xs text-neutral-400 mt-2">
                             Provide a descriptive name to identify this key’s purpose in the system
                         </p>
+
+                        <div className="mt-5 flex items-start gap-4 border-t border-white/10 pt-5">
+                            <div className="flex-1">
+                                <label htmlFor="mcp-write" className="block cursor-pointer text-sm font-medium text-neutral-200">
+                                    Allow write access
+                                </label>
+                                <p id="mcp-write-help" className="mt-1 text-xs leading-5 text-neutral-400">
+                                    {writeAccess
+                                        ? "Clients can add or remove devices, train models and change the active model. Automated agents may do this without confirmation."
+                                        : "Read only. This key can inspect devices, metrics, anomalies and model status."}
+                                </p>
+                            </div>
+                            <Toggle id="mcp-write" aria-describedby="mcp-write-help" checked={writeAccess}
+                                disabled={loading} onChange={e => setWriteAccess(e.target.checked)} />
+                        </div>
 
                         <button
                             type="button"
@@ -116,18 +134,18 @@ export const MCP: React.FC = () => {
                         )}
 
                         {/* Generated key */}
-                        {apiKey && (
+                        {created && (
                             <div className="mt-6 flex flex-col gap-4">
-                                <Callout kind="warn" title="Your API key has been created">
+                                <Callout kind="warn" title={created.write_access ? "Read and write key created" : "Read-only key created"}>
                                     Copy it now. You won’t be able to see it again.
                                 </Callout>
-                                <CodeBlock lang="api key" title="API key" code={apiKey} />
+                                <CodeBlock lang="api key" title="API key" code={created.apiKey} />
                             </div>
                         )}
                     </div>
 
                     {/* ── Connection docs ── */}
-                    <McpDocs apiKey={apiKey} />
+                    <McpDocs apiKey={created?.apiKey ?? null} />
                 </div>
             </main>
         </div>
