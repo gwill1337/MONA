@@ -291,3 +291,146 @@ def test_documented_offline_controls(simulated_cli, monkeypatch, provider, tmp_p
             current=lambda: True,
         )
     assert len(calls) == 1
+
+
+def test_locked_workdir_preserves_markdown(tmp_path, monkeypatch):
+    log = []
+    calls = []
+    cleanup = runner.TemporaryDirectory.cleanup
+
+    def locked(directory):
+        cleanup(directory)
+        raise PermissionError("locked directory")
+
+    def run(args, **kwargs):
+        calls.append(args)
+        return CompletedProcess(
+            args,
+            0,
+            stdout=(
+                b'{"type":"item.completed","item":{"type":"agent_message","text":"Report"}}\n'
+                b'{"type":"turn.completed"}\n'
+            ),
+        )
+
+    monkeypatch.setattr(runner.TemporaryDirectory, "cleanup", locked)
+    monkeypatch.setattr(runner.subprocess, "run", run)
+    agent = dict(
+        provider="codex",
+        settings=dict(
+            output="markdown", use_mona_mcp=False, output_directory=str(tmp_path)
+        ),
+    )
+    runner.run_agent("codex", agent, {"id": 18}, False, log.append, **restricted(False))
+    assert len(calls) == 1
+    [report] = tmp_path.glob("anomaly-18-*.md")
+    assert report.read_text() == "Report\n"
+    assert any("cleanup" in line for line in log)
+
+
+def test_markdown_write_denied_identifies_destination(monkeypatch, tmp_path):
+    def denied(*args, **kwargs):
+        raise PermissionError
+
+    monkeypatch.setattr(runner, "analyze", lambda *a, **kw: "Report")
+    monkeypatch.setattr(runner, "NamedTemporaryFile", denied)
+    agent = dict(
+        provider="codex",
+        settings=dict(output="markdown", output_directory=str(tmp_path)),
+    )
+    with pytest.raises(
+        permissions.ProfileError, match="Markdown write denied"
+    ) as error:
+        runner.run_agent("codex", agent, {"id": 18}, False, print, **restricted())
+    assert str(tmp_path) in str(error.value)
+
+
+@pytest.mark.parametrize("provider", ["codex", "claude-code", "antigravity"])
+@pytest.mark.parametrize("mode", ["restricted", "read-only", "full-access"])
+def test_native_permissions(provider, mode, simulated_cli, tmp_path):
+    profile = permissions.verify_cli(
+        provider, "cli", permissions.Profile(mode, None, (), "test")
+    )
+    args = providers.command(provider, "cli", None, None, False, profile)
+    full = mode == "full-access"
+    restricted_mode = mode == "restricted"
+    if provider == "codex":
+        assert args[args.index("--sandbox") + 1] == (
+            "danger-full-access" if full else "read-only"
+        )
+        assert args[args.index("shell_tool") - 1] == (
+            "--disable" if restricted_mode else "--enable"
+        )
+        assert "--ignore-user-config" in args
+    elif provider == "claude-code":
+        tools = args[args.index("--tools") + 1]
+        assert args[args.index("--permission-mode") + 1] == "dontAsk"
+        assert "--strict-mcp-config" in args
+        if full:
+            assert {"Write", "Edit", "Bash"} <= set(tools.split(","))
+        else:
+            assert tools == ("" if restricted_mode else "Read,Glob,Grep")
+    else:
+        providers.antigravity.prepare(args, profile, tmp_path, b"{}")
+        rules = json.loads(Path(args[args.index("--settings") + 1]).read_text())[
+            "permissions"
+        ]
+        assert ("--mode" in args) == (not full)
+        assert "mcp(*)" in rules["deny"]
+        assert ("read_file(*)" in rules["deny"]) == restricted_mode
+        for rule in ("command(*)", "write_file(*)"):
+            assert rule in rules["allow" if full else "deny"]
+
+
+@pytest.mark.parametrize("mode", providers.MODES)
+def test_opencode_and_copilot_modes(mode, simulated_cli, tmp_path, monkeypatch):
+    profile = permissions.Profile(mode, tmp_path, (), "test")
+    for name in ("opencode", "github-copilot"):
+        permissions.verify_cli(name, "cli", profile)
+    args = providers.command("github-copilot", "cli", None, None, False, profile)
+    full = mode == "full-access"
+    assert ("--allow-tool=shell,write" if full else "--deny-tool=shell,write") in args
+    assert ("--deny-tool=read" in args) == (mode == "restricted")
+    args = providers.command("opencode", "cli", None, None, False, profile)
+    selected = args[args.index("--agent") + 1]
+    assert selected == ("build" if full else "plan")
+
+    def inspect(args, **kwargs):
+        assert args == ["cli", "debug", "config"]
+        return CompletedProcess(
+            args, 0, stdout=Path(kwargs["env"]["OPENCODE_CONFIG"]).read_bytes()
+        )
+
+    monkeypatch.setattr(subprocess, "run", inspect)
+    env = providers.opencode.environment(profile, tmp_path, tmp_path, "cli")
+    rules = json.loads(Path(env["OPENCODE_CONFIG"]).read_text())["agents"][selected][
+        "permissions"
+    ]
+    assert rules[0]["effect"] == "deny"
+    allowed = {rule["action"] for rule in rules if rule["effect"] == "allow"}
+    assert ("read" in allowed) == (mode != "restricted")
+    assert ("shell" in allowed) == ("edit" in allowed) == full
+
+
+def test_cursor_permissions(monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.delenv("CURSOR_CONFIG_DIR", raising=False)
+    help_text = "--print --output-format --mode ask"
+    monkeypatch.setattr(permissions, "inspect_cli", lambda *_: help_text)
+    assert permissions.available_modes("cursor", "cli") == ("read-only",)
+    help_text += " --force"
+    for mode in ("read-only", "full-access"):
+        profile = permissions.Profile(mode, tmp_path, (), "test")
+        permissions.verify_cli("cursor", "cli", profile)
+        args = providers.command("cursor", "cli", None, None, False, profile)
+        assert ("--force" in args) == (mode == "full-access")
+        assert ("--mode=ask" in args) == (mode == "read-only")
+        assert runner.parse_reply("cursor", b'{"result":"ok"}', print) == ("ok", None)
+    with pytest.raises(permissions.ProfileError, match="MCP"):
+        permissions.verify_cli(
+            "cursor", "cli", permissions.Profile("read-only", None, ("mona",), "test")
+        )
+    (tmp_path / ".cursor").mkdir()
+    (tmp_path / ".cursor/mcp.json").write_text('{"mcpServers":{"other":{}}}')
+    with pytest.raises(permissions.ProfileError, match="MCP"):
+        permissions.verify_cli("cursor", "cli", profile)

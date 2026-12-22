@@ -37,7 +37,10 @@ def test_bridge_uses_latest_model_and_prompt_for_each_episode(
             return httpx2.Response(200, json=agent)
         if request.url.path == path + "/models":
             assert request.method == "PUT"
-            assert json.loads(request.content) == {"models": ["first", "second"]}
+            assert json.loads(request.content) == {
+                "models": ["first", "second"],
+                "permissions": ["restricted", "read-only", "full-access"],
+            }
             return httpx2.Response(204)
         assert request.url.path == path + "/poll"
         after = request.url.params.get("after")

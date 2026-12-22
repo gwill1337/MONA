@@ -125,7 +125,11 @@ def test_create_without_codex(monkeypatch, capsys, provider):
         data = json.loads(request.content)
         assert data["provider"] == provider
         assert data["model"] == "vendor/model"
-        assert data["settings"] == {}
+        assert data["settings"] == (
+            {"permissions": "read-only", "use_mona_mcp": False}
+            if provider == "cursor"
+            else {}
+        )
         return httpx2.Response(201, json={"id": str(agent_id)})
 
     with httpx2.Client(

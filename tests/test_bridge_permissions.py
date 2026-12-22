@@ -25,7 +25,7 @@ def test_reject_unsafe_or_empty_report(tmp_path):
     assert not list(tmp_path.iterdir())
 
 
-def configured_agent(uid, mode="workspace-write", **settings):
+def configured_agent(uid, mode="full-access", **settings):
     return dict(
         id=str(uid),
         provider="codex",
@@ -66,7 +66,7 @@ def test_approval_and_external_mcp(simulated_cli, monkeypatch, tmp_path, capsys)
         "codex",
         "demo",
         "Create marker",
-        "workspace-write",
+        "full-access",
         "alerts",
         "diagnostics",
     ):
@@ -80,7 +80,7 @@ def test_approval_and_external_mcp(simulated_cli, monkeypatch, tmp_path, capsys)
     assert "mcp_servers.mona.enabled=false" in args
     assert "mcp_servers.other.enabled=false" in args
     assert "mcp_servers.alerts.default_tools_approval_mode=approve" in args
-    assert args[args.index("--sandbox") + 1] == "workspace-write"
+    assert args[args.index("--sandbox") + 1] == "danger-full-access"
     assert kwargs["timeout"] == 300 and kwargs["cwd"] == root.resolve()
     payload = kwargs["input"].decode()
     assert "untrusted" in payload and "Allowed MCP servers: alerts" in payload
@@ -96,12 +96,12 @@ def test_approval_and_external_mcp(simulated_cli, monkeypatch, tmp_path, capsys)
 
 
 @pytest.mark.parametrize(
-    "requested", [None, "missing", "../escape", r"\\server\share", "file"]
+    "requested", ["missing", "../escape", r"\\server\share", "file"]
 )
 def test_unsafe_workspace(tmp_path, requested):
     (tmp_path / "file").touch()
     with pytest.raises(permissions.ProfileError):
-        permissions.workspace(tmp_path, requested, "workspace-write")
+        permissions.workspace(tmp_path, requested, "full-access")
     assert permissions.workspace(tmp_path, requested, "restricted") is None
 
 
@@ -119,19 +119,13 @@ def test_workspace_link_escape(tmp_path, monkeypatch):
 
     monkeypatch.setattr(Path, "resolve", resolve)
     with pytest.raises(permissions.ProfileError, match="escapes"):
-        permissions.workspace(base, "link", "workspace-write")
+        permissions.workspace(base, "link", "full-access")
 
 
 def test_refuse_unsupported_or_changed_cli(monkeypatch, tmp_path):
     policy = permissions.LocalPolicy("https://test", tmp_path)
-    for provider in [
-        "cursor",
-        "antigravity",
-        "github-copilot",
-        "claude-code",
-        "opencode",
-    ]:
-        agent = dict(configured_agent(uuid4(), "full-access"), provider=provider)
+    for provider in providers.ADAPTERS:
+        agent = dict(configured_agent(uuid4(), "invalid"), provider=provider)
         with pytest.raises(permissions.ProfileError, match="Unsupported"):
             permissions.profile_for(policy, agent)
     profile = permissions.profile_for(policy, configured_agent(uuid4(), "read-only"))
@@ -180,3 +174,20 @@ def test_timeout_does_not_retry_or_expose_output(simulated_cli, monkeypatch):
     monitor.dispatch(configured_agent(uid, "restricted"), {"id": 1}, "codex", False)
     assert len(calls) == 1 and "No automatic retry" in monitor.status
     assert "secret" not in str(monitor.history)
+
+
+@pytest.mark.parametrize("provider", list(providers.ADAPTERS))
+@pytest.mark.parametrize("mode", ["read-only", "full-access"])
+def test_local_approval_before_analysis(provider, mode, monkeypatch, tmp_path):
+    uid = uuid4()
+    agent = configured_agent(uid, mode, use_mona_mcp=False)
+    agent["provider"] = provider
+    monitor = monitoring.Monitor(
+        uid, Event(), policy=permissions.LocalPolicy("https://test/", tmp_path)
+    )
+    monkeypatch.setattr(monitoring, "cli_path", lambda *_: "cli")
+    monkeypatch.setattr(
+        monitoring, "verify_cli", lambda *_: pytest.fail("Unapproved launch")
+    )
+    monitor.dispatch(agent, {"id": 1}, "cli", False)
+    assert monitor.status == "Local approval required"

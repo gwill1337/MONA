@@ -331,7 +331,7 @@ def simulated_cli(monkeypatch):
             return (
                 "--sandbox --disable --ignore-rules --no-subagents --ignore-user-config "
                 "read-only workspace-write danger-full-access --strict-mcp-config "
-                "--permission-mode dontAsk --tools --mcp-config --setting-sources "
+                "--permission-mode dontAsk --allowedTools --tools --mcp-config --setting-sources "
                 "--standalone --agent --format --disable-builtin-mcps --disable-mcp-server "
                 "--deny-tool --allow-tool --excluded-tools --no-ask-user --no-custom-instructions "
                 "--settings --disable-slash-commands --mode --input-format --output-format"
