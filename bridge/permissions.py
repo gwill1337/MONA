@@ -3,38 +3,18 @@
 import hashlib
 import json
 import os
-import re
 import subprocess
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import current_thread, main_thread
 
-MODES = ("restricted", "read-only", "workspace-write", "full-access")
-SUPPORTED = {
-    "codex": MODES,
-    "claude-code": MODES[:2],
-    "opencode": MODES[:1],
-    "github-copilot": MODES[:2],
-    "antigravity": MODES[:2],
-}
-SERVER_NAME = re.compile(r"[a-zA-Z0-9_-]{1,100}")
-CODEX_DISABLED = (
-    "apps",
-    "plugins",
-    "hooks",
-    "browser_use",
-    "computer_use",
-    "view_image",
-    "js_repl",
-    "multi_agent_v2",
-    "image_generation",
-)
-
-
-class ProfileError(ValueError):
-    """Only fixed, safe-to-display reasons. Never include CLI output."""
+from .providers import ADAPTERS
+from .providers import SUPPORTED as SUPPORTED
+from .providers.base import SERVER_NAME as SERVER_NAME
+from .providers.base import Profile as Profile
+from .providers.base import ProfileError as ProfileError
 
 
 @dataclass(frozen=True)
@@ -52,26 +32,10 @@ class LocalPolicy:
         return cls(str(client.base_url), root.expanduser(), servers)
 
 
-@dataclass(frozen=True)
-class Profile:
-    mode: str
-    cwd: Path | None
-    servers: tuple[str, ...]
-    server: str
-    blocked: tuple[str, ...] = ()
-    identity: str = ""
-    # Snapshot only the selected local transports, never serialize them to MONA or logs.
-    transports: str = field(default="{}", repr=False)
-
-
 def workspace(root: Path, requested: str | None, mode: str) -> Path | None:
     if mode == "restricted":
         return None
     if not requested:
-        if mode == "workspace-write":
-            raise ProfileError(
-                "Workspace write requires an existing working directory."
-            )
         return None
     try:
         path = Path(requested).expanduser()
@@ -135,121 +99,34 @@ def inspect_cli(executable: str, *flags: str) -> str:
     return result.stdout
 
 
-def codex_limits(mode: str) -> list[str]:
-    flags = ["--disable", "multi_agent"]
-    for name in CODEX_DISABLED:
-        flags.extend(["--disable", name])
-    if mode == "restricted":
-        flags.extend(["--disable", "shell_tool", "--disable", "unified_exec"])
-    else:
-        flags.extend(["--enable", "shell_tool"])
-    flags.extend(["-c", "web_search=disabled", "-c", "approval_policy=never"])
-    if mode == "workspace-write":
-        for setting in (
-            "writable_roots=[]",
-            "exclude_slash_tmp=true",
-            "exclude_tmpdir_env_var=true",
-            "network_access=false",
-        ):
-            flags.extend(["-c", "sandbox_workspace_write." + setting])
-    return flags
+def available_modes(provider, executable):
+    adapter = ADAPTERS[provider]
+    help_text = inspect_cli(executable, *adapter.HELP)
+    if not all(flag in help_text for flag in adapter.REQUIRED):
+        return ()
+    flags = getattr(adapter, "MODE_FLAGS", {})
+    return tuple(
+        mode
+        for mode in SUPPORTED[provider]
+        if all(flag in help_text for flag in flags.get(mode, ()))
+    )
 
 
 def verify_cli(provider: str, executable: str, profile: Profile) -> Profile:
     """Probe the installed CLI without starting an analysis or trusting server flags."""
     if profile.mode not in SUPPORTED.get(provider, ()):
         raise ProfileError("Unsupported CLI permission mode.")
-    subcommand = {"codex": ["exec"], "opencode": ["run"]}.get(provider, [])
-    required = {
-        "codex": [
-            "--sandbox",
-            "--disable",
-            "--no-subagents",
-            "--ignore-user-config",
-            "--ignore-rules",
-            "read-only",
-            "workspace-write",
-            "danger-full-access",
-        ],
-        "claude-code": [
-            "--permission-mode",
-            "dontAsk",
-            "--tools",
-            "--strict-mcp-config",
-            "--mcp-config",
-            "--setting-sources",
-        ],
-        "opencode": ["--standalone", "--agent", "--format"],
-        "github-copilot": [
-            "--disable-builtin-mcps",
-            "--disable-mcp-server",
-            "--deny-tool",
-            "--allow-tool",
-            "--excluded-tools",
-            "--no-ask-user",
-            "--no-custom-instructions",
-        ],
-        "antigravity": [
-            "--settings",
-            "--disable-slash-commands",
-            "--mode",
-            "--input-format",
-            "--output-format",
-        ],
-    }
-    help_text = inspect_cli(executable, *subcommand, "--help")
-    if any(flag not in help_text for flag in required[provider]):
+    if profile.mode not in available_modes(provider, executable):
         raise ProfileError("Installed CLI lacks required permission controls.")
     version = inspect_cli(executable, "--version").strip()
     blocked: list[str] = []
     connections = {}
-    if provider == "codex":
-        config_home = Path(
-            os.environ.get("CODEX_HOME", Path.home() / ".codex")
-        ).resolve()
-        if profile.cwd and any(
-            (p / ".codex").resolve() != config_home
-            and (p / ".codex/config.toml").exists()
-            for p in (profile.cwd, *profile.cwd.parents)
-        ):
-            raise ProfileError(
-                "Choose a workspace without project-level Codex configuration."
-            )
-        # Use the same feature switches for inspection and execution. Never echo the inventory.
-        raw = inspect_cli(
-            executable, "mcp", "list", "--json", *codex_limits(profile.mode)
+    if hasattr(ADAPTERS[provider], "connections"):
+        connections, blocked = ADAPTERS[provider].connections(
+            profile, executable, inspect_cli
         )
-        for item in json.loads(raw):
-            name = item["name"]
-            if not item["enabled"]:
-                continue
-            if not SERVER_NAME.fullmatch(name):
-                raise ProfileError("Cannot safely filter a configured MCP server name.")
-            if name in profile.servers:
-                connections[name] = item["transport"]
-            else:
-                blocked.append(name)
     elif provider in ("claude-code", "github-copilot"):
         connections = local_connections(provider, profile.servers)
-    elif provider == "antigravity":
-        if profile.cwd and (profile.cwd / ".agents").exists():
-            raise ProfileError(
-                "Choose a folder without project-level Antigravity settings."
-            )
-        if profile.servers:
-            config = Path.home() / ".gemini/config/mcp_config.json"
-            if not config.is_file():
-                raise ProfileError(
-                    "Configure the requested servers in ~/.gemini/config/mcp_config.json."
-                )
-            configured = json.loads(config.read_text(encoding="utf-8"))["mcpServers"]
-            for name, value in configured.items():
-                if not SERVER_NAME.fullmatch(name):
-                    raise ProfileError("Cannot filter local MCP server name.")
-                if name in profile.servers and not value.get("disabled"):
-                    connections[name] = value
-                else:
-                    blocked.append(name)
     elif provider == "opencode":
         # Final agent-level rule set controls calls, not server startup.
         connections = dict.fromkeys(profile.servers, "local OpenCode configuration")

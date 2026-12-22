@@ -154,7 +154,11 @@ def add_agent(client: httpx2.Client, codex: str | None) -> UUID | None:
         return None
     prompt = input("Custom prompt (optional): ").strip()
     enabled = input("Enable this agent now? [y/N] ").strip().lower() in {"y", "yes"}
-    settings = {"reasoning_effort": "low"} if provider == "codex" else {}
+    settings: dict[str, object] = {}
+    if provider == "codex":
+        settings["reasoning_effort"] = "low"
+    elif provider == "cursor":
+        settings.update(permissions="read-only", use_mona_mcp=False)
     data = dict(
         provider=provider,
         name=name,

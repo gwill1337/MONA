@@ -22,12 +22,13 @@ from .permissions import (
     LocalPolicy,
     Profile,
     ProfileError,
+    available_modes,
     config_key,
     interactive,
     profile_for,
     verify_cli,
 )
-from .providers import MODEL_LOADERS, cli_path
+from .providers import ADAPTERS, MODEL_LOADERS, cli_path
 from .runner import RUNNERS, start_thread, thinking
 
 AGENTS = "integrations/agents"
@@ -211,6 +212,11 @@ class Monitor:
                 self.update("Waiting for anomalies...")
         except ProfileError as exc:
             self.update(str(exc))
+        except PermissionError as exc:
+            self.update(
+                f"Local access denied for #{uid} during CLI setup or execution "
+                f"(OS error {getattr(exc, 'winerror', None) or exc.errno}). No automatic retry."
+            )
         except subprocess.TimeoutExpired:
             self.update(f"Timeout for #{uid}. Result unknown. No automatic retry.")
         except (Exception, SystemExit) as exc:
@@ -222,13 +228,36 @@ class Monitor:
 
     def publish(self, client, provider, codex):
         executable = cli_path(provider, codex)
-        if not self.stop.is_set() and executable and provider in MODEL_LOADERS:
+        if not self.stop.is_set() and (
+            provider in ADAPTERS or (executable and provider in MODEL_LOADERS)
+        ):
             try:
-                models = asyncio.run(MODEL_LOADERS[provider](executable))
+                catalog: dict[str, object] = {}
+                if provider in ADAPTERS:
+                    catalog["permissions"] = (
+                        list(available_modes(provider, executable))
+                        if executable
+                        else []
+                    )
+                models: list[str] = []
+                if executable and provider in MODEL_LOADERS:
+                    try:
+                        models = asyncio.run(MODEL_LOADERS[provider](executable))
+                    except (
+                        OSError,
+                        RuntimeError,
+                        ValueError,
+                        KeyError,
+                        subprocess.TimeoutExpired,
+                    ):
+                        if provider not in ADAPTERS:
+                            raise
+                        self.log(
+                            "Model catalog unavailable. Reporting CLI permissions only."
+                        )
+                catalog["models"] = models
                 if not self.stop.is_set():
-                    client.put(
-                        self.path + "/models", json={"models": models}
-                    ).raise_for_status()
+                    client.put(self.path + "/models", json=catalog).raise_for_status()
                     self.log(f"Published {len(models)} models to MONA.")
             except (
                 OSError,
