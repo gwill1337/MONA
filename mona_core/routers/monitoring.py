@@ -10,7 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from mona_core.db import Anomaly, Device, Metric, SessionLocal
-from mona_core.schemas import MetricSchema, MetricsOut
+from mona_core.schemas.metrics import MetricSchema, MetricsOut
 from mona_core.security import (
     get_db,
     user_router,

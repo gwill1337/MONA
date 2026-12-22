@@ -8,11 +8,10 @@ from sqlalchemy.orm import Session
 from mona_core.config import celery_client
 from mona_core.db import Anomaly, Device, TrainedModel
 from mona_core.detectors import model_registry as registry
-from mona_core.schemas import (
-    AnomalyOut,
-    AnomalySchema,
+from mona_core.schemas.anomalies import AnomalyOut, AnomalySchema
+from mona_core.schemas.common import MessageResponse
+from mona_core.schemas.models import (
     DeleteModelOut,
-    MessageResponse,
     ModelInfo,
     ModelInfoEmpty,
     ModelInfoOk,

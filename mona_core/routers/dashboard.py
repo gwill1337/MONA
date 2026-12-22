@@ -9,7 +9,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from mona_core.db import Anomaly, Metric, TrainedModel
-from mona_core.schemas import DashboardAnomaly, DashboardMetric, DashboardOut, ModelInfo
+from mona_core.schemas.dashboard import DashboardAnomaly, DashboardMetric, DashboardOut
+from mona_core.schemas.models import ModelInfo
 from mona_core.security import (
     get_db,
     user_router,

@@ -5,7 +5,7 @@ from server import mcp
 from sqlalchemy import delete, select
 
 from mona_core.db import Device, SessionLocal
-from mona_core.schemas import MessageResponse
+from mona_core.schemas.common import MessageResponse
 from mona_core.validators import DeviceCreate
 
 logger = logging.getLogger(__name__)

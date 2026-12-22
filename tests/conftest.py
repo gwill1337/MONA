@@ -108,7 +108,7 @@ def mock_celery(monkeypatch):
 
 @pytest.fixture()
 def mock_user_auth():
-    from mona_core.schemas import UserSession
+    from mona_core.schemas.auth import UserSession
     from mona_core.security import get_current_user
     user_session = UserSession(
         id=1,
@@ -122,7 +122,7 @@ def mock_user_auth():
 
 @pytest.fixture()
 def mock_admin_auth():
-    from mona_core.schemas import UserSession
+    from mona_core.schemas.auth import UserSession
     from mona_core.security import get_current_user
     admin_session = UserSession(
         id=2,

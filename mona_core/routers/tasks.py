@@ -1,5 +1,5 @@
 from mona_core.config import celery_client
-from mona_core.schemas import TaskStatusOut
+from mona_core.schemas.tasks import TaskStatusOut
 from mona_core.security import user_router
 
 

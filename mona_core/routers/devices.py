@@ -7,10 +7,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from mona_core.db import Device
-from mona_core.schemas import (
-    DeviceOut,
-    MessageResponse,
-)
+from mona_core.schemas.common import MessageResponse
+from mona_core.schemas.devices import DeviceOut
 from mona_core.security import (
     admin_router,
     get_db,

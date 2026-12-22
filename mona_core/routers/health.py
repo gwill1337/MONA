@@ -3,7 +3,7 @@ from redis.exceptions import RedisError
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from mona_core.schemas import LivenessProbe, ReadinessProbe
+from mona_core.schemas.health import LivenessProbe, ReadinessProbe
 from mona_core.security import (
     get_db,
     redis_client,

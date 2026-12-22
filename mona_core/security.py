@@ -9,13 +9,8 @@ from sqlalchemy.orm import Session
 
 from mona_core.config import redis_client, settings
 from mona_core.db import SessionLocal, Users
-from mona_core.schemas import (
-    LoginOut,
-    LoginRequest,
-    MeOut,
-    MessageResponse,
-    UserSession,
-)
+from mona_core.schemas.auth import LoginOut, LoginRequest, MeOut, UserSession
+from mona_core.schemas.common import MessageResponse
 
 # ─── Logger ─────────────────────────────────────────────────────────────────
 logger = logging.getLogger(__name__)

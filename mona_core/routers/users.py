@@ -6,14 +6,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from mona_core.db import Users
-from mona_core.schemas import (
-    ChangePassword,
-    ChangeRole,
-    CreateUser,
-    MessageResponse,
-    UserGetOut,
-    UserSession,
-)
+from mona_core.schemas.auth import UserSession
+from mona_core.schemas.common import MessageResponse
+from mona_core.schemas.users import ChangePassword, ChangeRole, CreateUser, UserGetOut
 from mona_core.security import (
     admin_router,
     get_current_user,

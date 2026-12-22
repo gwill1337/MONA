@@ -6,7 +6,7 @@ from fastapi import Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from mona_core.db import ApiKey
-from mona_core.schemas import ApiKeyCreate
+from mona_core.schemas.mcp import ApiKeyCreate
 from mona_core.security import (
     admin_router,
     get_db,
