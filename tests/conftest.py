@@ -316,3 +316,35 @@ def make_trained_model(db_session):
         return record
 
     return _make
+
+
+@pytest.fixture
+def simulated_cli(monkeypatch):
+    import json
+
+    from bridge import permissions
+
+    def inspect(executable, *args):
+        if "--version" in args:
+            return "test-cli 1"
+        if "--help" in args:
+            return (
+                "--sandbox --disable --ignore-rules --no-subagents --ignore-user-config "
+                "read-only workspace-write danger-full-access --strict-mcp-config "
+                "--permission-mode dontAsk --tools --mcp-config --setting-sources "
+                "--standalone --agent --format --disable-builtin-mcps --disable-mcp-server "
+                "--deny-tool --allow-tool --excluded-tools --no-ask-user --no-custom-instructions "
+                "--settings --disable-slash-commands --mode --input-format --output-format"
+            )
+        assert args[:3] == ("mcp", "list", "--json")
+        return json.dumps(
+            [
+                {"name": name, "enabled": True, "transport": {"type": "http"}}
+                for name in ("mona", "other", "alerts")
+            ]
+        )
+
+    monkeypatch.setattr(permissions, "inspect_cli", inspect)
+    monkeypatch.setattr(
+        permissions, "local_connections", lambda provider, servers: {s: {} for s in servers}
+    )
