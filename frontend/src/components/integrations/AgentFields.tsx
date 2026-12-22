@@ -6,6 +6,7 @@ import { providerGroup, supportsChat, type AgentDraft, type Settings } from "./a
 
 interface Props {
     draft: AgentDraft;
+    permissions: Settings["permissions"][] | null;
     models: string[];
     hasCatalog: boolean;
     onChange: (next: AgentDraft) => void;
@@ -18,8 +19,14 @@ const outputs = [
 const switchLabel = "flex items-center gap-3 has-disabled:opacity-50 [&_label]:cursor-pointer";
 const outputPosition = { chat: "translate-x-0", markdown: "translate-x-full", both: "translate-x-[200%]" };
 
-export function AgentFields({ draft, models, hasCatalog, onChange }: Props) {
+export function AgentFields({ permissions, draft, models, hasCatalog, onChange }: Props) {
     const { settings } = draft;
+    const provider = providerGroup(draft.provider);
+    const managed = provider !== "custom";
+    const modes = (["restricted", "read-only", "full-access"] as const)
+        .filter(mode => provider !== "cursor" || mode !== "restricted")
+        .filter(mode => !managed || permissions === null || permissions.includes(mode));
+    const unavailable = managed && !modes.includes(settings.permissions);
     const chat = supportsChat(draft.provider);
     const edit = (fields: Partial<AgentDraft>) => onChange({ ...draft, ...fields });
     const configure = (fields: Partial<Settings>) => edit({ settings: { ...settings, ...fields } });
@@ -42,9 +49,11 @@ export function AgentFields({ draft, models, hasCatalog, onChange }: Props) {
                 <div className={field}>
                     <div className="flex flex-wrap items-center justify-between gap-x-2">
                         <AgentLabel htmlFor="agent-model" text="Model" />
-                        {providerGroup(draft.provider) !== "custom" && (
+                        {provider !== "custom" && (
                             <span className="text-xs" aria-live="polite">
-                                {hasCatalog ? `${models.length} from bridge` : "Start Bridge to fetch models"}
+                                {hasCatalog ? `${models.length} from bridge`
+                                    : provider === "claude-code" || provider === "github-copilot" ? "Enter a model ID or use the CLI default"
+                                    : "Start Bridge to fetch models"}
                             </span>
                         )}
                     </div>
@@ -66,7 +75,7 @@ export function AgentFields({ draft, models, hasCatalog, onChange }: Props) {
                 </div>
                 <div className={field}>
                     <AgentLabel htmlFor="agent-effort" text="Reasoning" />
-                    <input id="agent-effort" list="agent-reasoning" className={control} placeholder="CLI default"
+                    <input disabled={provider === "cursor"} id="agent-effort" list="agent-reasoning" className={control} placeholder="CLI default"
                         value={settings.reasoning_effort ?? ""}
                         onChange={e => configure({ reasoning_effort: e.target.value || null })} />
                     <datalist id="agent-reasoning">
@@ -88,26 +97,33 @@ export function AgentFields({ draft, models, hasCatalog, onChange }: Props) {
                     </div>
                 </fieldset>
             </div>
-            {providerGroup(draft.provider) !== "custom" && (
+            {provider !== "custom" && (
                 <div className="grid gap-x-5 gap-y-3 @min-[720px]:grid-cols-3">
                     <div className={field}>
                         <AgentLabel htmlFor="agent-permissions" text="Permissions" />
                         <select id="agent-permissions" className={control} value={settings.permissions}
                             onChange={e => configure({ permissions: e.target.value as Settings["permissions"] })}>
-                            <option value="restricted">Restricted</option>
-                            <option value="read-only">Read only</option>
-                            <option value="workspace-write">Workspace write</option>
-                            <option value="full-access">Full access</option>
+                            {unavailable && <option disabled value={settings.permissions}>{settings.permissions} (unavailable)</option>}
+                            {modes.map(mode => <option key={mode} value={mode}>
+                                {{ restricted: "Restricted", "read-only": "Read only", "full-access": "Full access" }[mode]}
+                            </option>)}
                         </select>
                     </div>
                     <div className={field + " @min-[720px]:col-span-2"}>
                         <AgentLabel htmlFor="agent-working-directory" text="Working directory" />
                         <input id="agent-working-directory" className={control + " disabled:cursor-not-allowed disabled:opacity-50"}
-                            disabled={settings.permissions === "restricted"} required={settings.permissions === "workspace-write"}
+                            disabled={settings.permissions === "restricted"}
                             placeholder={settings.permissions === "restricted" ? "No local workspace" : "Folder on the bridge machine"}
                             pattern=".*\S.*" value={settings.permissions === "restricted" ? "" : settings.working_directory ?? ""}
                             onChange={e => configure({ working_directory: e.target.value || null })} />
                     </div>
+                    {managed && (permissions === null || unavailable) && (
+                        <p role="status" className="text-xs text-neutral-400 @min-[720px]:col-span-3">
+                            {permissions === null ? "Enable the agent and start Bridge to verify available permissions."
+                                : modes.length ? "This mode is unavailable. Choose another mode to run this agent."
+                                : "Bridge could not find a compatible CLI on this machine."}
+                        </p>
+                    )}
                     {settings.permissions === "full-access" && (
                         <p role="alert" className="text-amber-300 @min-[720px]:col-span-3">
                             Full access can run commands, change files outside this folder and access the network as the bridge user.
@@ -141,9 +157,9 @@ export function AgentFields({ draft, models, hasCatalog, onChange }: Props) {
                     <AgentLabel htmlFor="agent-chat" text="Open in chat" />
                 </div>
                 <div className={switchLabel}>
-                    <Toggle id="agent-mcp" checked={settings.use_mona_mcp}
+                    <Toggle disabled={provider === "cursor" && !settings.use_mona_mcp} id="agent-mcp" checked={settings.use_mona_mcp}
                         onChange={e => configure({ use_mona_mcp: e.target.checked })} />
-                    <AgentLabel htmlFor="agent-mcp" text="Use MONA MCP" />
+                    <AgentLabel htmlFor="agent-mcp" text={provider === "cursor" ? "Cursor requires MCP off" : "Use MONA MCP"} />
                 </div>
             </div>
             <div className={field}>

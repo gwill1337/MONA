@@ -6,7 +6,7 @@ import { API, API_VERSION } from "../../config/config";
 import { copyToClipboard } from "../../helpers/clipboard";
 import { AgentLabel } from "./AgentLabel";
 import { AgentFields } from "./AgentFields";
-import { agentsPath, changes, loadAgents, newAgent, type Agent, type AgentDraft } from "./agents";
+import { agentsPath, changes, loadAgents, newAgent, type Agent, type AgentDraft, type Settings } from "./agents";
 
 export interface AgentPanel {
     canClose: () => boolean;
@@ -52,6 +52,7 @@ export function AgentSettings({ ref, provider, name, open }: Props) {
     const [notice, setNotice] = useState("");
     const [error, setError] = useState("");
     const [reload, setReload] = useState(0);
+    const [permissions, setPermissions] = useState<Settings["permissions"][] | null>(null);
     const [catalog, setCatalog] = useState<string[]>([]);
     const patch = changes(draft, selected ?? newAgent(name, provider));
     const dirty = Object.keys(patch).length > 0;
@@ -64,16 +65,17 @@ export function AgentSettings({ ref, provider, name, open }: Props) {
 
     useEffect(() => {
         setCatalog([]);
+        setPermissions(null);
         if (!open || !selected) return;
         const controller = new AbortController();
         const { signal } = controller;
         async function refresh() {
             try {
-                const data = await apiFetch<{ models: string[] }>(path + "/models", { signal, timeout: 5000 });
-                if (!signal.aborted) setCatalog(data.models);
+                const data = await apiFetch<{ models: string[]; permissions?: Settings["permissions"][] }>(path + "/models", { signal, timeout: 5000 });
+                if (!signal.aborted) { setCatalog(data.models); setPermissions(data.permissions ?? null); }
             } catch {
                 // Manual entry remains available when the bridge or cache is offline.
-                if (!signal.aborted) setCatalog([]);
+                if (!signal.aborted) { setCatalog([]); setPermissions(null); }
             }
         }
         void refresh();
@@ -184,7 +186,7 @@ export function AgentSettings({ ref, provider, name, open }: Props) {
                     </div>
                 )}
                 {selected && <CopyAgentId key={selected.id} id={selected.id} />}
-                <AgentFields draft={draft} models={[...models]} hasCatalog={catalog.length > 0} onChange={next => {
+                <AgentFields permissions={selected ? permissions : null} draft={draft} models={[...models]} hasCatalog={catalog.length > 0} onChange={next => {
                     setDraft(next);
                     setError("");
                     setNotice("");

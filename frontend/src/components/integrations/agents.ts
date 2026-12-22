@@ -7,7 +7,7 @@ export type Settings = {
     output_directory: string | null;
     open_in_chat: boolean;
     use_mona_mcp: boolean;
-    permissions: "restricted" | "read-only" | "workspace-write" | "full-access";
+    permissions: "restricted" | "read-only" | "full-access";
     working_directory: string | null;
 };
 
@@ -25,13 +25,14 @@ export const agentsPath = "/integrations/agents";
 
 export function newAgent(name: string, provider: string): AgentDraft {
     const chat = supportsChat(provider);
+    const cursor = providerGroup(provider) === "cursor";
     return {
         name, provider, model: null, enabled: false,
         prompt: "Summarize CPU and RAM trends, compare similar incidents and suggest the next check.",
         settings: {
             reasoning_effort: null, cooldown_seconds: 300, output: chat ? "chat" : "markdown",
-            output_directory: null, open_in_chat: chat, use_mona_mcp: true,
-            permissions: "restricted", working_directory: null,
+            output_directory: null, open_in_chat: chat, use_mona_mcp: !cursor,
+            permissions: cursor ? "read-only" : "restricted", working_directory: null,
         },
     };
 }
