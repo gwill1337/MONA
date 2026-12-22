@@ -1,0 +1,1 @@
+"""Local MONA anomaly automation."""
