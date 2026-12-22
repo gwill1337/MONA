@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Activity, BookOpenText, LayoutDashboard, Menu, Shield, Terminal, Users } from "lucide-react";
+import { Activity, BookOpenText, LayoutDashboard, Menu, Puzzle, Shield, Terminal, Users } from "lucide-react";
 import { Link, NavLink } from "react-router-dom";
 
 const navItems = [
@@ -7,6 +7,7 @@ const navItems = [
     { label: "Dashboard", path: "/dashboard", icon: LayoutDashboard },
     { label: "Userboard", path: "/userboard", icon: Users },
     { label: "MCP Server", path: "/mcp", icon: Terminal },
+    { label: "Integrations", path: "/integrations", icon: Puzzle },
     { label: "Documentation", path: "/docs", icon: BookOpenText },
 ];
 

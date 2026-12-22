@@ -7,6 +7,7 @@ import Dashboard from "./pages/Dashboard";
 import Docs from "./pages/Docs";
 import UserBoard from "./pages/UserBoard";
 import { MainLayout } from "./components/MainLayout";
+import IntegrationsPage from "./pages/Integrations";
 
 export function App() {
     return (
@@ -28,6 +29,7 @@ export function App() {
                     <Route path="/mcp" element={<MCP />} />
                     <Route path="/docs" element={<Docs />} />
                     <Route path="/userboard" element={<UserBoard />} />
+                    <Route path="/integrations" element={<IntegrationsPage />} />
                 </Route>
             </Routes>
         </BrowserRouter>

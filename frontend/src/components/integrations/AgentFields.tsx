@@ -1,0 +1,156 @@
+import { AgentLabel } from "./AgentLabel";
+import { Toggle } from "../Toggle";
+import { ChevronDown } from "lucide-react";
+import { control, field } from "./styles";
+import { providerGroup, supportsChat, type AgentDraft, type Settings } from "./agents";
+
+interface Props {
+    draft: AgentDraft;
+    models: string[];
+    hasCatalog: boolean;
+    onChange: (next: AgentDraft) => void;
+}
+
+const outputs = [
+    ["chat", "Chat"], ["markdown", ".md file"], ["both", "Both"],
+] as const;
+
+const switchLabel = "flex items-center gap-3 has-disabled:opacity-50 [&_label]:cursor-pointer";
+const outputPosition = { chat: "translate-x-0", markdown: "translate-x-full", both: "translate-x-[200%]" };
+
+export function AgentFields({ draft, models, hasCatalog, onChange }: Props) {
+    const { settings } = draft;
+    const chat = supportsChat(draft.provider);
+    const edit = (fields: Partial<AgentDraft>) => onChange({ ...draft, ...fields });
+    const configure = (fields: Partial<Settings>) => edit({ settings: { ...settings, ...fields } });
+
+    return (
+        <>
+            <div className="grid items-end gap-4 @min-[500px]:grid-cols-[1fr_auto]">
+                <div className={field}>
+                    <AgentLabel htmlFor="agent-name" text="Agent name" />
+                    <input id="agent-name" required pattern=".*\S.*" className={control} value={draft.name}
+                        onChange={e => edit({ name: e.target.value })} />
+                </div>
+                <div className={`${switchLabel} min-h-10`}>
+                    <Toggle id="agent-enabled" checked={draft.enabled}
+                        onChange={e => edit({ enabled: e.target.checked })} />
+                    <AgentLabel htmlFor="agent-enabled" text="Enabled" />
+                </div>
+            </div>
+            <div className="grid gap-x-5 gap-y-3 @min-[500px]:grid-cols-2 @min-[720px]:grid-cols-3">
+                <div className={field}>
+                    <div className="flex flex-wrap items-center justify-between gap-x-2">
+                        <AgentLabel htmlFor="agent-model" text="Model" />
+                        {providerGroup(draft.provider) !== "custom" && (
+                            <span className="text-xs" aria-live="polite">
+                                {hasCatalog ? `${models.length} from bridge` : "Start Bridge to fetch models"}
+                            </span>
+                        )}
+                    </div>
+                    <div className="relative">
+                        <input id="agent-model" className={`${control} w-full pr-11!`} placeholder="CLI default"
+                            value={draft.model ?? ""} onChange={e => edit({ model: e.target.value || null })} />
+                        {models.length > 0 && (
+                            <div className="absolute inset-y-0 right-0 grid w-10 place-items-center rounded-xl focus-within:outline focus-within:outline-white">
+                                <ChevronDown size={16} />
+                                <select className="absolute inset-0 w-full opacity-0" aria-label="Choose model"
+                                    value={draft.model ?? ""} onChange={e => edit({ model: e.target.value || null })}>
+                                    <option value="">CLI default</option>
+                                    {draft.model && !models.includes(draft.model) && <option value={draft.model}>{draft.model}</option>}
+                                    {models.map(id => <option key={id} value={id}>{id}</option>)}
+                                </select>
+                            </div>
+                        )}
+                    </div>
+                </div>
+                <div className={field}>
+                    <AgentLabel htmlFor="agent-effort" text="Reasoning" />
+                    <input id="agent-effort" list="agent-reasoning" className={control} placeholder="CLI default"
+                        value={settings.reasoning_effort ?? ""}
+                        onChange={e => configure({ reasoning_effort: e.target.value || null })} />
+                    <datalist id="agent-reasoning">
+                        {["low", "medium", "high"].map(level => <option key={level} value={level} />)}
+                    </datalist>
+                </div>
+                <fieldset className="min-w-0 @min-[500px]:col-span-2 @min-[720px]:col-span-1" aria-label="Output">
+                    <legend className="mb-1.5 flex text-neutral-400 md:[@media(max-height:920px)]:mb-1"><AgentLabel text="Output" /></legend>
+                    <div className="relative grid h-[42px] grid-cols-3 rounded-xl border border-white/10 bg-black/25 p-1 has-focus-visible:border-white md:[@media(max-height:1080px)]:h-[38px] md:[@media(max-height:920px)]:h-[34px]">
+                        <span aria-hidden="true" className={`absolute inset-y-1 left-1 w-[calc((100%-0.5rem)/3)] rounded-lg bg-white/15 motion-safe:transition-transform duration-300 ${outputPosition[settings.output]}`} />
+                        {outputs.map(([value, label]) => (
+                            <label key={value} className="relative row-start-1 grid cursor-pointer place-items-center text-neutral-400 transition-colors has-checked:text-white has-disabled:cursor-not-allowed has-disabled:opacity-40">
+                                <input type="radio" name="output" className="sr-only" checked={settings.output === value}
+                                    disabled={!chat && value !== "markdown"}
+                                    value={value} onChange={() => configure({ output: value })} />
+                                {label}
+                            </label>
+                        ))}
+                    </div>
+                </fieldset>
+            </div>
+            {providerGroup(draft.provider) !== "custom" && (
+                <div className="grid gap-x-5 gap-y-3 @min-[720px]:grid-cols-3">
+                    <div className={field}>
+                        <AgentLabel htmlFor="agent-permissions" text="Permissions" />
+                        <select id="agent-permissions" className={control} value={settings.permissions}
+                            onChange={e => configure({ permissions: e.target.value as Settings["permissions"] })}>
+                            <option value="restricted">Restricted</option>
+                            <option value="read-only">Read only</option>
+                            <option value="workspace-write">Workspace write</option>
+                            <option value="full-access">Full access</option>
+                        </select>
+                    </div>
+                    <div className={field + " @min-[720px]:col-span-2"}>
+                        <AgentLabel htmlFor="agent-working-directory" text="Working directory" />
+                        <input id="agent-working-directory" className={control + " disabled:cursor-not-allowed disabled:opacity-50"}
+                            disabled={settings.permissions === "restricted"} required={settings.permissions === "workspace-write"}
+                            placeholder={settings.permissions === "restricted" ? "No local workspace" : "Folder on the bridge machine"}
+                            pattern=".*\S.*" value={settings.permissions === "restricted" ? "" : settings.working_directory ?? ""}
+                            onChange={e => configure({ working_directory: e.target.value || null })} />
+                    </div>
+                    {settings.permissions === "full-access" && (
+                        <p role="alert" className="text-amber-300 @min-[720px]:col-span-3">
+                            Full access can run commands, change files outside this folder and access the network as the bridge user.
+                        </p>
+                    )}
+                </div>
+            )}
+            <div className={`grid gap-x-5 gap-y-3 @min-[500px]:grid-cols-2 ${settings.output !== "chat" ? "@min-[720px]:grid-cols-3" : ""}`}>
+                <div className={field}>
+                    <AgentLabel htmlFor="agent-trigger" text="Trigger" />
+                    <input id="agent-trigger" className={`${control} text-neutral-400!`} value="Anomaly detected" readOnly />
+                </div>
+                <div className={field}>
+                    <AgentLabel htmlFor="agent-cooldown" text="Cooldown (seconds)" />
+                    <input id="agent-cooldown" type="number" required min={0} step={1} className={control}
+                        value={Number.isNaN(settings.cooldown_seconds) ? "" : settings.cooldown_seconds}
+                        onChange={e => configure({ cooldown_seconds: e.target.valueAsNumber })} />
+                </div>
+                {settings.output !== "chat" && (
+                    <div className={`${field} @min-[500px]:col-span-2 @min-[720px]:col-span-1`}>
+                        <AgentLabel htmlFor="agent-folder" text="Markdown folder" />
+                        <input id="agent-folder" className={control} placeholder="~/MONA/reports" value={settings.output_directory ?? ""}
+                            onChange={e => configure({ output_directory: e.target.value || null })} />
+                    </div>
+                )}
+            </div>
+            <div className="flex flex-wrap gap-x-8 gap-y-3 border-y border-white/10 py-3 md:[@media(max-height:780px)]:py-1">
+                <div className={switchLabel}>
+                    <Toggle id="agent-chat" checked={settings.output !== "markdown" && settings.open_in_chat} disabled={!chat || settings.output === "markdown"}
+                        onChange={e => configure({ open_in_chat: e.target.checked })} />
+                    <AgentLabel htmlFor="agent-chat" text="Open in chat" />
+                </div>
+                <div className={switchLabel}>
+                    <Toggle id="agent-mcp" checked={settings.use_mona_mcp}
+                        onChange={e => configure({ use_mona_mcp: e.target.checked })} />
+                    <AgentLabel htmlFor="agent-mcp" text="Use MONA MCP" />
+                </div>
+            </div>
+            <div className={field}>
+                <AgentLabel htmlFor="agent-prompt" text="Prompt" />
+                <textarea id="agent-prompt" rows={4} className={`${control} resize-y leading-[1.7] md:[@media(max-height:920px)]:h-16`} value={draft.prompt}
+                    placeholder="Instructions for each anomaly" onChange={e => edit({ prompt: e.target.value })} />
+            </div>
+        </>
+    );
+}

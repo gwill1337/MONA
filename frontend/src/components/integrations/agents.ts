@@ -1,0 +1,77 @@
+import { apiFetch } from "../../api";
+
+export type Settings = {
+    reasoning_effort: string | null;
+    cooldown_seconds: number;
+    output: "chat" | "markdown" | "both";
+    output_directory: string | null;
+    open_in_chat: boolean;
+    use_mona_mcp: boolean;
+    permissions: "restricted" | "read-only" | "workspace-write" | "full-access";
+    working_directory: string | null;
+};
+
+export type AgentDraft = {
+    name: string;
+    provider: string;
+    model: string | null;
+    prompt: string;
+    enabled: boolean;
+    settings: Settings;
+};
+
+export type Agent = AgentDraft & { id: string; created_at: string; updated_at: string };
+export const agentsPath = "/integrations/agents";
+
+export function newAgent(name: string, provider: string): AgentDraft {
+    const chat = supportsChat(provider);
+    return {
+        name, provider, model: null, enabled: false,
+        prompt: "Summarize CPU and RAM trends, compare similar incidents and suggest the next check.",
+        settings: {
+            reasoning_effort: null, cooldown_seconds: 300, output: chat ? "chat" : "markdown",
+            output_directory: null, open_in_chat: chat, use_mona_mcp: true,
+            permissions: "restricted", working_directory: null,
+        },
+    };
+}
+
+// Providers are free-form in the API. Keep the original identifier when editing.
+export function providerGroup(value: string) {
+    switch (value.toLowerCase().replace(/[\s_-]/g, "")) {
+        case "codex": return "codex";
+        case "antigravity": return "antigravity";
+        case "claude": case "claudecode": return "claude-code";
+        case "opencode": return "opencode";
+        case "copilot": case "githubcopilot": return "github-copilot";
+        case "cursor": case "cursoragent": return "cursor";
+        default: return "custom";
+    }
+}
+
+export function supportsChat(provider: string) {
+    return ["codex", "claude-code", "opencode"].includes(providerGroup(provider));
+}
+
+export async function loadAgents(provider: string, signal: AbortSignal) {
+    const agents: Agent[] = [];
+    const limit = 1000;
+    for (let offset = 0; ; offset += limit) {
+        const page = await apiFetch<Agent[]>(agentsPath, { signal, params: { limit, offset } });
+        agents.push(...page.filter(agent => providerGroup(agent.provider) === provider));
+        if (page.length < limit) return agents;
+    }
+}
+
+// PATCH only edited fields, including individual keys inside the JSONB settings.
+export function changes(draft: AgentDraft, original: AgentDraft) {
+    const { settings, name, prompt, model, enabled } = draft;
+    const fields = { name, prompt, model, enabled };
+    const patch = Object.fromEntries(Object.entries(fields).filter(
+        ([key, value]) => original[key as keyof typeof fields] !== value,
+    ));
+    const options = Object.entries(settings).filter(
+        ([key, value]) => original.settings[key as keyof Settings] !== value,
+    );
+    return options.length ? { ...patch, settings: Object.fromEntries(options) } : patch;
+}

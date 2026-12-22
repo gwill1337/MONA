@@ -1,0 +1,166 @@
+.integration-card {
+    height: clamp(44px, 3.91cqw, 76px);
+    font-size: clamp(.875rem, 1.23cqw, 1.45rem);
+    background-color: rgb(255 255 255 / 8%);
+    background-image: linear-gradient(155deg, #ffffff24, #ffffff04 55%, #ffffff12);
+    box-shadow: inset 0 1px 1px #ffffff38, inset 0 -2px 5px #ffffff0d;
+    transition: background-color 200ms, opacity 360ms ease-in-out;
+}
+
+.integration-card::before,
+.integration-card::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    background: radial-gradient(ellipse 15.4% 41%, var(--shine, #ffffff17), transparent)
+        80% 65% / 200% 200% no-repeat;
+    opacity: .38;
+    transition: background-position 220ms ease-out, opacity 180ms;
+}
+
+.integration-card::before {
+    --shine: #ffffffce;
+    padding: 1px;
+    background-color: #ffffff24;
+    mask: linear-gradient(white 0 0) content-box, linear-gradient(white 0 0);
+    mask-composite: exclude;
+}
+
+@media (hover: hover) {
+    .integration-card:hover {
+        background-color: rgb(255 255 255 / 11%);
+    }
+
+    .integration-card:hover::before,
+    .integration-card:hover::after {
+        /* The gradient is twice the card size, so its offset is reversed. */
+        background-position: calc(100% - var(--glare-x, 20%)) calc(100% - var(--glare-y, 35%));
+        opacity: 1;
+        transition-duration: 85ms, 150ms;
+    }
+}
+
+.integration-icon {
+    --icon-size: clamp(32.76px, 2.58cqw, 49px);
+    width: var(--icon-size);
+    height: var(--icon-size);
+    overflow: visible;
+    pointer-events: none;
+    transition: filter 400ms ease;
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    /* Keep the SVG viewport fixed while the artwork scales in viewBox units. */
+    .integration-icon > g {
+        transform-origin: 12px 12px;
+        transition: transform 400ms ease;
+    }
+
+    .integration-card:hover .integration-icon > g {
+        transform: scale(1.16);
+    }
+
+    .integration-card:hover .integration-icon {
+        filter: drop-shadow(0 0 6px rgb(255 255 255 / 42%));
+    }
+
+    .integration-icon [data-webhook] {
+        overflow: visible;
+    }
+
+    .integration-card:hover .integration-icon > g:has([data-webhook]) {
+        transform: translateX(-13%) scale(1.08);
+    }
+
+    .integration-card:hover .integration-icon:has([data-webhook]) {
+        filter: drop-shadow(0 0 5px rgb(131 180 255 / 45%));
+    }
+
+    .integration-card :is(.webhook-left, .webhook-middle, .webhook-right, .folder-front) {
+        transition: transform 440ms cubic-bezier(.22, .75, .25, 1);
+    }
+
+    .integration-card:hover .folder-front {
+        transform: translateY(5px) scaleY(.78);
+    }
+
+    .integration-card .folder-reflection {
+        transition: opacity 320ms ease;
+    }
+
+    .integration-card:hover .folder-reflection {
+        opacity: 0;
+    }
+
+    .integration-card:hover .webhook-left {
+        transform: translate(3px, 1px) rotate(-22deg);
+    }
+
+    .integration-card:hover .webhook-middle {
+        transform: translate(14px, -3px);
+    }
+
+    .integration-card:hover .webhook-right {
+        transform: translate(25px, 1px) rotate(22deg);
+    }
+}
+
+.integration-page [role="group"]:not([inert]) {
+    z-index: 1;
+}
+
+[inert] > .integration-card {
+    opacity: 0;
+    transition: opacity 140ms ease-out;
+}
+
+[inert] > .integration-card[data-selected="true"] {
+    transition: opacity 200ms ease-out;
+}
+
+[inert] > .integration-card[data-selected="true"] > * {
+    visibility: hidden;
+}
+
+.integration-preview h1 > * {
+    transform-origin: top left;
+}
+
+.integration-preview {
+    clip-path: inset(-6px);
+}
+
+.integration-preview[inert] {
+    clip-path: inset(100% -6px -6px);
+    display: none;
+    transition:
+        clip-path 420ms 80ms cubic-bezier(.3, 0, .35, 1),
+        display 420ms 80ms allow-discrete;
+}
+
+.integration-preview:not([inert]) header > :not(h1) {
+    animation: integration-reveal 170ms 340ms ease-out backwards;
+}
+
+.integration-preview:not([inert]) .integration-panel {
+    animation: integration-reveal 240ms 350ms ease-out backwards;
+}
+
+@keyframes integration-reveal {
+    from { opacity: 0; transform: translateY(6px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .integration-preview,
+    .integration-preview header > *,
+    .integration-preview .integration-panel,
+    .integration-card,
+    .integration-card > *,
+    .integration-card::before,
+    .integration-card::after {
+        transition: none !important;
+        animation: none !important;
+    }
+}
