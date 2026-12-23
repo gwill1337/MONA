@@ -12,6 +12,15 @@ export interface MetricPoint {
     device: string;
 }
 
+export interface AgentReport {
+    id: number;
+    provider: string;
+    agent_name: string;
+    created_at: string;
+    response: string;
+    anomaly: Anomaly;
+}
+
 export interface Anomaly {
     id: number;
     timestamp: string;

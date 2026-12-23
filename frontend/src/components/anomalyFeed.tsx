@@ -113,7 +113,7 @@ export function SampleChart({ device, timestamp, detailed = false, windowMs = DE
   );
 }
 
-function RawSamplesDialog({ anomaly, onClose }: { anomaly: Anomaly; onClose: () => void }) {
+export function RawSamplesDialog({ anomaly, onClose }: { anomaly: Anomaly; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current!;

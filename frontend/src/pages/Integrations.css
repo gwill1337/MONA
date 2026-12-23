@@ -1,12 +1,3 @@
-.integration-card {
-    height: clamp(44px, 3.91cqw, 76px);
-    font-size: clamp(.875rem, 1.23cqw, 1.45rem);
-    background-color: rgb(255 255 255 / 8%);
-    background-image: linear-gradient(155deg, #ffffff24, #ffffff04 55%, #ffffff12);
-    box-shadow: inset 0 1px 1px #ffffff38, inset 0 -2px 5px #ffffff0d;
-    transition: background-color 200ms, opacity 360ms ease-in-out;
-}
-
 .integration-card::before,
 .integration-card::after {
     content: "";
@@ -29,10 +20,6 @@
 }
 
 @media (hover: hover) {
-    .integration-card:hover {
-        background-color: rgb(255 255 255 / 11%);
-    }
-
     .integration-card:hover::before,
     .integration-card:hover::after {
         /* The gradient is twice the card size, so its offset is reversed. */
@@ -40,15 +27,6 @@
         opacity: 1;
         transition-duration: 85ms, 150ms;
     }
-}
-
-.integration-icon {
-    --icon-size: clamp(32.76px, 2.58cqw, 49px);
-    width: var(--icon-size);
-    height: var(--icon-size);
-    overflow: visible;
-    pointer-events: none;
-    transition: filter 400ms ease;
 }
 
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
@@ -107,10 +85,6 @@
     }
 }
 
-.integration-page [role="group"]:not([inert]) {
-    z-index: 1;
-}
-
 [inert] > .integration-card {
     opacity: 0;
     transition: opacity 140ms ease-out;
@@ -122,10 +96,6 @@
 
 [inert] > .integration-card[data-selected="true"] > * {
     visibility: hidden;
-}
-
-.integration-preview h1 > * {
-    transform-origin: top left;
 }
 
 .integration-preview {

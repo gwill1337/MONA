@@ -156,6 +156,13 @@ export function AgentFields({ permissions, draft, models, hasCatalog, onChange }
                         onChange={e => configure({ open_in_chat: e.target.checked })} />
                     <AgentLabel htmlFor="agent-chat" text="Open in chat" />
                 </div>
+                {managed && (
+                    <div className={switchLabel}>
+                        <Toggle id="agent-save-in-mona" checked={settings.save_in_mona}
+                            onChange={e => configure({ save_in_mona: e.target.checked })} />
+                        <AgentLabel htmlFor="agent-save-in-mona" text="Save in MONA" />
+                    </div>
+                )}
                 <div className={switchLabel}>
                     <Toggle disabled={provider === "cursor" && !settings.use_mona_mcp} id="agent-mcp" checked={settings.use_mona_mcp}
                         onChange={e => configure({ use_mona_mcp: e.target.checked })} />

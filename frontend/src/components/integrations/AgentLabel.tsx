@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useRef, useState } from "react";
 import { CircleHelp } from "lucide-react";
 
 const hints = {
+    "Save in MONA": "Also send the final report to MONA. Sign in to Bridge as a MONA administrator. Reports may contain local data.",
     "UUID": "Use this unique ID to connect the bridge to this agent, even if you rename it.",
     "Agent name": "Give this configuration a name you’ll recognize in MONA and in the bridge menu.",
     "Enabled": "Allow the bridge to pick up new anomalies for this agent. Turn it off to pause analysis without deleting the settings.",

@@ -6,6 +6,7 @@ export type Settings = {
     output: "chat" | "markdown" | "both";
     output_directory: string | null;
     open_in_chat: boolean;
+    save_in_mona: boolean;
     use_mona_mcp: boolean;
     permissions: "restricted" | "read-only" | "full-access";
     working_directory: string | null;
@@ -31,7 +32,7 @@ export function newAgent(name: string, provider: string): AgentDraft {
         prompt: "Summarize CPU and RAM trends, compare similar incidents and suggest the next check.",
         settings: {
             reasoning_effort: null, cooldown_seconds: 300, output: chat ? "chat" : "markdown",
-            output_directory: null, open_in_chat: chat, use_mona_mcp: !cursor,
+            output_directory: null, open_in_chat: chat, save_in_mona: false, use_mona_mcp: !cursor,
             permissions: cursor ? "read-only" : "restricted", working_directory: null,
         },
     };

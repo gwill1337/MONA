@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { Activity, BookOpenText, LayoutDashboard, Menu, Puzzle, Shield, Terminal, Users } from "lucide-react";
-import { Link, NavLink } from "react-router-dom";
+import { Activity, BookOpenText, ChevronDown, FileText, LayoutDashboard, Menu, Puzzle, Shield, Terminal, Users } from "lucide-react";
+import { Link, NavLink, useMatch } from "react-router-dom";
 
 const navItems = [
     { label: "Admin panel", path: "/", icon: Shield },
@@ -13,6 +13,10 @@ const navItems = [
 
 export function Sidebar() {
     const [menuOpen, setMenuOpen] = useState(false);
+    const integrationsOpen = !!useMatch("/integrations/*");
+    const items = navItems.flatMap(item => item.path === "/integrations" && integrationsOpen
+        ? [item, { label: "Agent Reports", path: "/integrations/reports", icon: FileText }]
+        : [item]);
     const closeMenu = () => setMenuOpen(false);
 
     return (
@@ -38,14 +42,14 @@ export function Sidebar() {
                 aria-label="Main navigation"
                 className={`${menuOpen ? "flex" : "hidden"} flex-col gap-2 overflow-y-auto px-3 pb-3 md:flex md:p-0`}
             >
-                {navItems.map(({ label, path, icon: Icon }) => (
+                {items.map(({ label, path, icon: Icon }) => (
                     <NavLink
                         key={path}
                         to={path}
                         end
-                        onClick={closeMenu}
+                        onClick={path === "/integrations" && !integrationsOpen ? undefined : closeMenu}
                         className={({ isActive }) =>
-                            `flex min-h-11 shrink-0 items-center gap-2 rounded-sm px-3 py-2 font-semibold md:text-lg ${isActive
+                            `flex min-h-11 shrink-0 items-center gap-2 rounded-sm pr-3 py-2 font-semibold ${path === "/integrations/reports" ? "pl-10 text-base" : "pl-3 md:text-lg"} ${isActive
                                 ? "bg-gray-400/10 text-white"
                                 : "text-gray-400 hover:bg-gray-400/10"
                             }`
@@ -53,6 +57,7 @@ export function Sidebar() {
                     >
                         <Icon size={18} />
                         {label}
+                        {path === "/integrations" && <ChevronDown size={16} className={`ml-auto ${integrationsOpen ? "" : "-rotate-90"}`} />}
                     </NavLink>
                 ))}
             </nav>

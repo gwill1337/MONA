@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import Login from './Login'
 import ProtectedRoute from "./ProtectedRoute";
@@ -8,6 +9,8 @@ import Docs from "./pages/Docs";
 import UserBoard from "./pages/UserBoard";
 import { MainLayout } from "./components/MainLayout";
 import IntegrationsPage from "./pages/Integrations";
+
+const AgentReports = lazy(() => import("./pages/AgentReports"));
 
 export function App() {
     return (
@@ -30,6 +33,11 @@ export function App() {
                     <Route path="/docs" element={<Docs />} />
                     <Route path="/userboard" element={<UserBoard />} />
                     <Route path="/integrations" element={<IntegrationsPage />} />
+                    <Route path="/integrations/reports" element={
+                        <Suspense fallback={<p role="status" className="p-6">Loading reports…</p>}>
+                            <AgentReports />
+                        </Suspense>
+                    } />
                 </Route>
             </Routes>
         </BrowserRouter>
