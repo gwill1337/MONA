@@ -6,9 +6,9 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from mona_core import custom_agent, webhook_delivery
-from mona_core.analyses import save_analysis
+from mona_core.analyses import report_query, save_analysis
 from mona_core.config import redis_client
-from mona_core.db import Agent, AgentAnalysis, Anomaly
+from mona_core.db import Agent, Anomaly
 from mona_core.schemas.agent import (
     AgentCreate,
     AgentModels,
@@ -177,10 +177,8 @@ def list_analyses(
     limit: int = Query(10, ge=1, le=50),
     db: Session = Depends(get_db),
 ) -> AnalysisPage:
-    query = select(AgentAnalysis, Anomaly).join(Anomaly)
-    if before_id is not None:
-        query = query.where(AgentAnalysis.id < before_id)
-    rows = db.execute(query.order_by(AgentAnalysis.id.desc()).limit(limit + 1)).all()
+    query = report_query(before_id, limit).add_columns(Anomaly).join(Anomaly)
+    rows = db.execute(query).all()
     return AnalysisPage(
         items=[
             AnalysisOut(
