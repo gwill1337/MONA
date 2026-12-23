@@ -206,7 +206,7 @@ Stop the old workers and scheduler, back up PostgreSQL and run `alembic upgrade 
 
 The server is built with [FastMCP](https://github.com/jlowin/fastmcp), reads straight from the database and starts together with MONA (Terraform and Docker Compose). Transport is SSE at `http://localhost:30082/sse`. Authentication is an API key sent as a bearer token. An ASGI middleware checks it against the `api_keys` table on every request and returns `401` if it is missing or invalid.
 
-Create a key on the MCP page (`localhost:30081/mcp`) or with `POST localhost:30080/api/v1/mcp`, then connect a client.
+Create a key on the MCP page (`localhost:30081/mcp`) or with `POST localhost:30080/api/v1/mcp`, then connect a client. Keys default to read-only. Enable **Allow write access** or send `{"name":"client","write_access":true}` to allow device creation and removal, model training, activation and deactivation. Automated clients can use these tools without an interactive confirmation. Use a separate read-only key for monitoring.
 
 ```bash
 claude mcp add --transport sse mona http://localhost:30082/sse \
@@ -229,13 +229,16 @@ Other clients (for example Cursor) need the same URL and header. The config form
 Main tools: `get_mona_health`, `get_device_metrics`, `get_mona_anomalies`, `train_anomaly_model` (starts a Celery training task).
 
 <details>
-<summary>All 13 tools, prompts, resources and settings</summary>
+<summary>All 16 tools, prompts, resources and settings</summary>
 
 | Tool | What it does |
 |---|---|
 | `get_mona_health` | Health of the MONA API, PostgreSQL, Redis and Prometheus |
-| `get_device_metrics` | Paginated CPU and RAM metrics of a device |
-| `get_mona_anomalies` | Anomalies, filtered by time range, device and score |
+| `get_device_metrics` | Paginated CPU and RAM readings or a full interval summary with `mode="summary"` |
+| `get_mona_anomalies` | Episodes filtered by ID, time range, device and score, including the latest hit time |
+| `get_anomaly_context` | Opening measurement, summaries before and after it, and nearby episodes |
+| `get_similar_anomalies` | Earlier episodes on the same device ranked by CPU and RAM differences at opening |
+| `get_agent_reports` | Saved analyses of one episode, available to all read keys |
 | `train_anomaly_model` | Trains CPU and RAM models per device in a background task |
 | `get_mona_devices` | Lists monitored devices |
 | `add_mona_device` | Adds a device (checks for duplicates) |

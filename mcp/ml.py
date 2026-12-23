@@ -31,14 +31,18 @@ def train_anomaly_model(
     activate: bool = True,
 ) -> str:
     """
-    Submit a background training job for the anomaly detection model
-    (per-device gradient boosting). Uses the same Celery task as the web UI.
+    Train MONA Adaptive GB for each eligible device using the same background
+    Celery task as the web UI.
 
     Training is asynchronous: this tool only submits the job and returns a
     task_id. Use get_task_status(task_id) to follow it.
 
-    Train on a period of normal load: anomalies inside the training window
-    become part of what the model considers "normal".
+    Choose a typical period. Training excludes five minutes on either side
+    of recorded openings and contiguous high usage around them. Unrecorded
+    incidents can still influence the profile. Each device needs 179 usable
+    readings and 60 one-hour windows with at least 108 of 120 readings.
+    A manual profile overrides Auto only for devices it covers. MONA Hybrid
+    keeps its CPU and RAM context checks active in both modes.
 
     Only call this when the user explicitly asks for training.
 
