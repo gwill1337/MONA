@@ -1,10 +1,15 @@
 import asyncio
 import hashlib
+import runpy
 import socket
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx2
 import pytest
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from sqlalchemy import create_engine, inspect
 
 from mona_core.db import ApiKey, Device
 
@@ -33,9 +38,71 @@ def test_write_access_requires_boolean(client, mock_admin_auth):
     assert client.post("/api/v1/mcp", json=body).status_code == 422
 
 
-def test_only_admin_can_issue_key(client, mock_user_auth):
+def test_only_admin_can_manage_keys(client, mock_user_auth):
     body = {"name": "Test", "write_access": True}
     assert client.post("/api/v1/mcp", json=body).status_code == 403
+    assert client.get("/api/v1/mcp").status_code == 403
+    assert client.patch("/api/v1/mcp/1", json={"write_access": True}).status_code == 403
+    assert client.post("/api/v1/mcp/1/revoke").status_code == 403
+
+
+def test_manage_keys(client, mock_admin_auth):
+    base = "/api/v1/mcp"
+    first = issue(client)
+    second = issue(client, name="Second", expires_at="2099-01-01T03:00:00+03:00")
+    keys = client.get(base).json()
+    assert keys == [
+        {k: v for k, v in item.items() if k != "apiKey"} for item in (second, first)
+    ]
+    assert keys[0]["expires_at"] == "2099-01-01T00:00:00Z"
+    assert keys[1]["expires_at"] is None
+    assert keys[1]["last_used_at"] is None
+    assert keys[1]["status"] == "active"
+    url = f"{base}/{first['id']}"
+    assert client.patch(url, json={"write_access": "false"}).status_code == 422
+    changed = client.patch(url, json={"write_access": True}).json()
+    assert changed == {**keys[1], "write_access": True}
+    revoked = client.post(f"{url}/revoke").json()
+    assert revoked["status"] == "revoked" and revoked["revoked_at"]
+    assert client.post(f"{url}/revoke").json() == revoked
+    assert client.patch(url, json={"write_access": False}).status_code == 409
+    assert client.get(base).json() == [keys[0], revoked]
+    assert client.post(f"{base}/999/revoke").status_code == 404
+    assert client.patch(f"{base}/999", json={"write_access": True}).status_code == 404
+
+
+@pytest.mark.parametrize("expires", ["2000-01-01T00:00:00Z", "2099-01-01T00:00:00"])
+def test_expiry_requires_future_time_with_zone(client, mock_admin_auth, expires):
+    body = {"name": "Test", "expires_at": expires}
+    assert client.post("/api/v1/mcp", json=body).status_code == 422
+
+
+def test_key_migration():
+    migration = runpy.run_path(
+        str(
+            Path(__file__).parents[1] / "alembic/versions/efa34a1dec27_mcp_key_dates.py"
+        )
+    )
+    with create_engine("sqlite://").begin() as conn:
+        execute = conn.exec_driver_sql
+        execute(
+            "CREATE TABLE api_keys (id INTEGER PRIMARY KEY, name TEXT, "
+            "key_hash TEXT, created_at DATETIME, write_access BOOLEAN)"
+        )
+        execute(
+            "INSERT INTO api_keys VALUES (1, 'Test', 'digest', CURRENT_TIMESTAMP, 1)"
+        )
+        original = {c["name"] for c in inspect(conn).get_columns("api_keys")}
+        with Operations.context(MigrationContext.configure(conn)):
+            migration["upgrade"]()
+            assert execute(
+                "SELECT key_hash, write_access, revoked_at, expires_at, last_used_at "
+                "FROM api_keys WHERE id=1"
+            ).one() == ("digest", 1, None, None, None)
+            migration["downgrade"]()
+            assert {
+                c["name"] for c in inspect(conn).get_columns("api_keys")
+            } == original
 
 
 @pytest.mark.asyncio
@@ -51,7 +118,9 @@ async def test_mcp_access_over_sse(
     from main import app
 
     read = issue(client)["apiKey"]
-    write = issue(client, write_access=True)["apiKey"]
+    key = issue(client, write_access=True)
+    write = key["apiKey"]
+    key_url = f"/api/v1/mcp/{key['id']}"
     read_tools = {
         "get_mona_devices",
         "get_device_metrics",
@@ -86,9 +155,9 @@ async def test_mcp_access_over_sse(
                 invalid = {"Authorization": "Bearer invalid"}
                 assert (await http.get(url, headers=invalid)).status_code == 401
                 # SSE has separate requests for receiving and sending messages.
-                async with http.stream(
-                    "GET", url, headers={"Authorization": f"Bearer {write}"}
-                ) as stream:
+                temporary = issue(client)
+                headers = {"Authorization": f"Bearer {temporary['apiKey']}"}
+                async with http.stream("GET", url, headers=headers) as stream:
                     assert stream.status_code == 200
                     async for line in stream.aiter_lines():
                         if line.startswith("data:"):
@@ -104,6 +173,29 @@ async def test_mcp_access_over_sse(
                         json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
                     )
                     assert response.status_code == 404
+                    revoke = f"/api/v1/mcp/{temporary['id']}/revoke"
+                    assert client.post(revoke).status_code == 200
+                    assert (
+                        await http.post(endpoint, headers=headers)
+                    ).status_code == 401
+                    async with http.stream("GET", url, headers=headers) as retry:
+                        assert retry.status_code == 401
+
+                expired = issue(client)
+                row = db_session.get(ApiKey, expired["id"])
+                row.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+                db_session.commit()
+                headers = {"Authorization": f"Bearer {expired['apiKey']}"}
+                async with http.stream("GET", url, headers=headers) as stream:
+                    assert stream.status_code == 401
+                assert row.last_used_at is None
+                assert client.get("/api/v1/mcp").json()[0]["status"] == "expired"
+                assert (
+                    client.patch(
+                        f"/api/v1/mcp/{row.id}", json={"write_access": True}
+                    ).status_code
+                    == 409
+                )
 
             async with (
                 fastmcp.Client(SSETransport(url, auth=read)) as reader,
@@ -121,12 +213,24 @@ async def test_mcp_access_over_sse(
                     assert result.is_error
                 assert not mock_celery["send_task_calls"]
                 assert db_session.query(Device).count() == 0
+                used = db_session.get(ApiKey, key["id"]).last_used_at
+                assert used is not None
+                assert client.patch(key_url, json={"write_access": False}).is_success
+                denied = await writer.call_tool(
+                    "add_mona_device", device, raise_on_error=False
+                )
+                assert denied.is_error
+                assert {t.name for t in await writer.list_tools()} == read_tools
+                assert db_session.query(Device).count() == 0
+                assert client.patch(key_url, json={"write_access": True}).is_success
                 await writer.call_tool("add_mona_device", device)
                 assert db_session.query(Device).count() == 1
                 await writer.call_tool(
                     "remove_mona_device", writes["remove_mona_device"]
                 )
                 assert db_session.query(Device).count() == 0
+                db_session.expire_all()
+                assert db_session.get(ApiKey, key["id"]).last_used_at == used
         finally:
             server.should_exit = True
             await task
