@@ -112,3 +112,9 @@ variable "custom_agent_urls" {
   type        = list(string)
   default     = null
 }
+
+variable "webhook_urls" {
+  description = "Optional exact webhook endpoints. An empty list blocks all."
+  type        = list(string)
+  default     = null
+}

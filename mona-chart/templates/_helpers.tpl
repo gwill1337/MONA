@@ -83,6 +83,10 @@ http://prometheus-main-metrics.{{ .Release.Namespace }}.svc:{{ .Values.prometheu
 {{- end -}}
 
 {{- define "mona.customAgentEnv" -}}
+{{- if ne .Values.customAgent.webhookUrls nil }}
+- name: WEBHOOK_URLS
+  value: {{ .Values.customAgent.webhookUrls | toJson | quote }}
+{{- end }}
 {{- if ne .Values.customAgent.urls nil }}
 - name: CUSTOM_AGENT_URLS
   value: {{ .Values.customAgent.urls | toJson | quote }}

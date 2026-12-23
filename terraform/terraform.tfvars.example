@@ -42,4 +42,11 @@ external_redis_url    = ""
 prometheus_enabled      = true
 external_prometheus_url = ""
 
+# Optional SSRF protection for outbound requests. Each list restricts only its integration.
+# Omit a list to allow public hosts and host.docker.internal. Set [] to block all destinations.
+
+# Only allow Custom Agent model discovery and analysis at these exact API roots.
 # custom_agent_urls = ["http://192.168.1.20:11434/v1"]
+
+# Only allow webhook tests and anomaly delivery to these exact URLs, including path and query.
+# webhook_urls = ["http://192.168.1.20:5678/webhook/mona"]

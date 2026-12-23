@@ -63,6 +63,7 @@ services:
     environment:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       UV_NO_CACHE: "1"
+      WEBHOOK_URLS:
       CUSTOM_AGENT_URLS:
       CUSTOM_AGENT_ENCRYPTION_KEY: ${CUSTOM_AGENT_ENCRYPTION_KEY:-}
       POSTGRES_USER: ${POSTGRES_USER:-myuser}
@@ -177,6 +178,7 @@ services:
         condition: service_healthy
     environment:
       <<: *celery-env
+      WEBHOOK_URLS:
       CUSTOM_AGENT_URLS:
       CUSTOM_AGENT_ENCRYPTION_KEY: ${CUSTOM_AGENT_ENCRYPTION_KEY:-}
     command: celery -A mona_core.celery_conf worker -Q ml --loglevel=info --autoscale=8,1
