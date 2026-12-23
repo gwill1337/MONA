@@ -11,6 +11,7 @@ app = Celery(
     "mona",
     include=[
         "mona_core.tasks",
+        "mona_core.agent_tasks",
         "mona_core.detectors.ml",
         "mona_core.detectors.training",
     ],

@@ -5,6 +5,7 @@ from fastapi import Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from mona_core import custom_agent
 from mona_core.analyses import save_analysis
 from mona_core.config import redis_client
 from mona_core.db import Agent, AgentAnalysis, Anomaly
@@ -17,6 +18,7 @@ from mona_core.schemas.agent import (
     AnalysisCreate,
     AnalysisOut,
     AnalysisPage,
+    ModelDiscovery,
 )
 from mona_core.schemas.anomalies import AnomalySchema
 from mona_core.schemas.auth import UserSession
@@ -55,6 +57,8 @@ def get_agent(agent_id: UUID, db: Session = Depends(get_db)) -> Agent:
 def catalog_key(
     agent: Agent = Depends(get_agent), user: UserSession = Depends(get_current_user)
 ) -> str:
+    if agent.provider.lower() == "custom":
+        raise HTTPException(409, "Custom agents do not use Bridge catalogs")
     # CLI access depends on the local account. Never mix different MONA users.
     return f"agent_models:{user.id}:{agent.id}:{agent.provider}"
 
@@ -70,9 +74,35 @@ async def report_models(body: AgentModels, key: str = Depends(catalog_key)) -> N
     await redis_client.set(key, body.model_dump_json(), ex=900)
 
 
+@admin_router.post(AGENTS + "/custom/models")
+async def discover_models(
+    body: ModelDiscovery, db: Session = Depends(get_db)
+) -> AgentModels:
+    try:
+        key = custom_agent.credentials(body.api_key)
+        if body.agent_id and "api_key" not in body.model_fields_set:
+            agent = require_agent(db, body.agent_id)
+            if (
+                agent.provider.lower() != "custom"
+                or agent.settings.get("base_url") != body.base_url
+            ):
+                raise HTTPException(
+                    409, "Re-enter the API key for a different Base URL"
+                )
+            key = custom_agent.stored_key(agent)
+            db.close()
+        return await custom_agent.discover(body.base_url, key)
+    except custom_agent.AgentError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
 @admin_router.post(AGENTS, response_model=AgentOut, status_code=status.HTTP_201_CREATED)
 def create_agent(body: AgentCreate, db: Session = Depends(get_db)) -> Agent:
-    agent = Agent(**body.model_dump())
+    agent = Agent(**body.model_dump(exclude={"api_key"}))
+    try:
+        custom_agent.configure(agent, body.api_key, replace=True)
+    except custom_agent.AgentError as exc:
+        raise HTTPException(422, str(exc)) from None
     db.add(agent)
     db.commit()
     db.refresh(agent)
@@ -85,14 +115,30 @@ def update_agent(
 ) -> Agent:
     # Serialize concurrent edits so two partial JSON updates cannot overwrite each other.
     agent = require_agent(db, agent_id, lock=True)
-    changes = body.model_dump(exclude_unset=True)
+    changes = body.model_dump(exclude_unset=True, exclude={"api_key"})
     settings = changes.pop("settings", {})
+    old_url = agent.settings.get("base_url")
     for field, value in changes.items():
         setattr(agent, field, value)
     if settings or "provider" in changes:
-        merged = AgentSettings.model_validate({**agent.settings, **settings})
+        stored = dict(agent.settings)
+        token = stored.pop("encrypted_api_key", None)
+        merged = AgentSettings.model_validate({**stored, **settings})
         merged.normalize_output(agent.provider)
         agent.settings = merged.model_dump()
+        if token:
+            agent.settings["encrypted_api_key"] = token
+    replace = "api_key" in body.model_fields_set
+    if agent.has_api_key and old_url != agent.settings.get("base_url") and not replace:
+        raise HTTPException(
+            422, "Replace or remove the saved key when changing Base URL"
+        )
+    try:
+        custom_agent.configure(
+            agent, body.api_key, replace or old_url != agent.settings.get("base_url")
+        )
+    except custom_agent.AgentError as exc:
+        raise HTTPException(422, str(exc)) from None
     db.commit()
     db.refresh(agent)
     return agent

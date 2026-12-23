@@ -1,5 +1,5 @@
 from celery import Celery
-from pydantic import computed_field
+from pydantic import SecretStr, computed_field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from redis.asyncio import from_url
 
@@ -15,6 +15,8 @@ class Settings(BaseSettings):
     max_attempts: int = 5
     lockout_seconds: int = 300
     session_ttl: int = 43200
+    custom_agent_urls: list[str] | None = None
+    custom_agent_encryption_key: SecretStr | None = None
 
     # DB
     redis_url: str = "redis://redis:6379"

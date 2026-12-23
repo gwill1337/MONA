@@ -6,6 +6,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    SecretStr,
     StringConstraints,
     field_validator,
     model_validator,
@@ -40,6 +41,7 @@ class AgentSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     reasoning_effort: NonEmptyStr | None = None
+    base_url: NonEmptyStr | None = None
     cooldown_seconds: int = Field(default=300, ge=0)
     output: Literal["chat", "markdown", "both"] = "chat"
     output_directory: NonEmptyStr | None = None
@@ -53,6 +55,9 @@ class AgentSettings(BaseModel):
 
     def normalize_output(self, provider: str) -> None:
         key = provider.lower().translate(str.maketrans("", "", " _-"))
+        if key == "custom":
+            self.save_in_mona = True
+            self.use_mona_mcp = False
         if key not in {"codex", "claude", "claudecode", "opencode"}:
             self.output = "markdown"
             self.open_in_chat = False
@@ -75,7 +80,13 @@ class AgentBase(BaseModel):
 
 
 class AgentCreate(AgentBase):
-    pass
+    api_key: SecretStr | None = None
+
+
+class ModelDiscovery(BaseModel):
+    base_url: NonEmptyStr
+    agent_id: UUID | None = None
+    api_key: SecretStr | None = None
 
 
 class AgentUpdate(BaseModel):
@@ -84,6 +95,7 @@ class AgentUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: NonEmptyStr | None = None
+    api_key: SecretStr | None = None
     provider: NonEmptyStr | None = None
     model: NonEmptyStr | None = None
     prompt: str | None = None
@@ -104,6 +116,14 @@ class AgentOut(AgentBase):
     id: UUID
     created_at: datetime
     updated_at: datetime
+    has_api_key: bool = False
+
+    @field_validator("settings", mode="before")
+    @classmethod
+    def public_settings(cls, value):
+        if isinstance(value, dict):
+            return {k: v for k, v in value.items() if k != "encrypted_api_key"}
+        return value
 
 
 class AnalysisCreate(BaseModel):

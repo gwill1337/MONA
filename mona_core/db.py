@@ -301,6 +301,10 @@ class ApiKey(Base):
 class Agent(Base):
     __tablename__ = "agents"
 
+    @property
+    def has_api_key(self) -> bool:
+        return bool(self.settings.get("encrypted_api_key"))
+
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     name: Mapped[str]
     provider: Mapped[str]

@@ -1,0 +1,92 @@
+"""Dispatch only committed episodes. No credentials or prompts enter Celery."""
+
+import asyncio
+import logging
+from collections.abc import Sequence
+from time import monotonic
+from uuid import UUID
+
+from redis import Redis
+from sqlalchemy import func, select
+
+from mona_core.analyses import save_analysis
+from mona_core.celery_conf import app
+from mona_core.config import settings
+from mona_core.custom_agent import AgentError, analyze
+from mona_core.db import Agent, AgentAnalysis, Anomaly, SessionLocal
+from mona_core.schemas.anomalies import AnomalySchema
+
+logger = logging.getLogger(__name__)
+
+
+def dispatch_analyses(ids: Sequence[int]) -> None:
+    try:
+        with SessionLocal() as db:
+            agents = db.scalars(
+                select(Agent.id).where(
+                    Agent.enabled, func.lower(Agent.provider) == "custom"
+                )
+            ).all()
+    except Exception:
+        logger.exception("Cannot list custom agents after anomaly commit")
+        return
+    if not agents:
+        return
+    with Redis.from_url(settings.redis_url, socket_timeout=3) as redis:
+        for event_id in ids:
+            for agent_id in agents:
+                # Every replica receives NOTIFY. Reserve before publishing, even
+                # when the per-device cooldown is disabled.
+                key = f"agent:queued:{agent_id}:{event_id}"
+                try:
+                    if not redis.set(key, "1", nx=True, ex=3600):
+                        continue
+                    analyze_episode.apply_async(
+                        args=(str(agent_id), event_id), retry=False
+                    )
+                except Exception:
+                    logger.exception(
+                        "Cannot queue analysis for %s / %s", agent_id, event_id
+                    )
+
+
+def claim(agent: Agent, device: str) -> bool:
+    seconds = int(str(agent.settings.get("cooldown_seconds", 300)))
+    if not seconds:
+        return True
+    with Redis.from_url(settings.redis_url, socket_timeout=3) as redis:
+        return bool(
+            redis.set(f"agent:cooldown:{agent.id}:{device}", "1", nx=True, ex=seconds)
+        )
+
+
+@app.task(name="ml.analyze_episode", ignore_result=True)
+def analyze_episode(agent_id: str, event_id: int) -> None:
+    with SessionLocal() as db:
+        agent = db.get(Agent, UUID(agent_id))
+        if not agent or not agent.enabled or agent.provider.lower() != "custom":
+            return
+        row = db.get(Anomaly, event_id)
+        if not row or not agent.model or not agent.settings.get("base_url"):
+            return
+        if db.scalar(
+            select(AgentAnalysis.id).where(
+                AgentAnalysis.agent_id == agent.id, AgentAnalysis.anomaly_id == event_id
+            )
+        ):
+            return
+        event = AnomalySchema.model_validate(row)
+
+    # Release the DB connection during inference. Keep the detached agent snapshot.
+    if not claim(agent, event.device):
+        return
+    start = monotonic()
+    try:
+        response = asyncio.run(analyze(agent, event))
+    except AgentError as exc:
+        logger.warning("Custom agent %s / anomaly %s: %s", agent_id, event_id, exc)
+        return
+    duration = round((monotonic() - start) * 1000)
+    with SessionLocal.begin() as db:
+        if db.get(Anomaly, event_id, with_for_update={"read": True, "key_share": True}):
+            save_analysis(db, agent, event_id, response, duration)

@@ -49,7 +49,10 @@ class Discovery:
             if not isinstance(page, list):
                 raise ValueError("Invalid agents page")
             for agent in page:
-                if agent["enabled"] is True and agent["provider"].lower() != "webhook":
+                if agent["enabled"] is True and agent["provider"].lower() not in {
+                    "webhook",
+                    "custom",
+                }:
                     agents[UUID(agent["id"])] = agent
             if len(page) < 1000:
                 break

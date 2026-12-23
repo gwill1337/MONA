@@ -138,7 +138,7 @@ def choose_model(provider: str, codex: str | None) -> str | None:
         return models[choice - 1]
     while model := input("Model ID (Enter to cancel): ").strip():
         pattern = CODEX_ID if provider == "codex" else MODEL_ID
-        if provider == "custom" or pattern.fullmatch(model):
+        if pattern.fullmatch(model):
             return model
         print("Invalid model ID.")
     return None
@@ -188,8 +188,11 @@ def use_uuid(client: httpx2.Client) -> UUID | None:
         response = client.get(f"{AGENTS}/{uid}")
         if response.status_code == 404:
             print("Agent not found.")
-        elif response.raise_for_status().json()["provider"].lower() == "webhook":
-            print("Webhooks do not use the bridge.")
+        elif response.raise_for_status().json()["provider"].lower() in {
+            "webhook",
+            "custom",
+        }:
+            print("This provider does not use the bridge.")
         elif not response.json().get("enabled"):
             print("Agent disabled. Enable it in MONA to start analysis.")
             return None

@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 from datetime import datetime
 from uuid import UUID
@@ -7,6 +8,7 @@ import asyncpg
 from fastapi import FastAPI, HTTPException, Query, Request, Response, status
 from sqlalchemy import func, select
 
+from mona_core.agent_tasks import dispatch_analyses
 from mona_core.config import settings
 from mona_core.db import Anomaly, SessionLocal, engine
 from mona_core.routers.agents.crud import AGENT, AGENTS, require_agent
@@ -14,25 +16,78 @@ from mona_core.schemas.agent import AgentOut, AgentPollResponse
 from mona_core.schemas.anomalies import AnomalySchema
 from mona_core.security import user_router
 
+logger = logging.getLogger(__name__)
+
+
+async def consume(queue: asyncio.Queue[int]) -> None:
+    while True:
+        ids = [await queue.get()]
+        while not queue.empty() and len(ids) < 100:
+            ids.append(queue.get_nowait())
+        try:
+            await asyncio.to_thread(dispatch_analyses, ids)
+        except Exception:
+            logger.exception("Anomaly dispatch failed")
+
+
+async def subscribe(notify):
+    conn = await asyncpg.connect(settings.postgres_url, timeout=10)
+    disconnected = asyncio.Event()
+    try:
+        conn.add_termination_listener(lambda _: disconnected.set())
+        await conn.add_listener("mona_anomaly", notify)
+    except BaseException:
+        conn.terminate()
+        raise
+    return conn, disconnected
+
+
+async def maintain(conn, disconnected, notify):
+    try:
+        while True:
+            await disconnected.wait()
+            logger.warning("Anomaly listener disconnected")
+            delay = 1
+            while True:
+                await asyncio.sleep(delay)
+                try:
+                    conn, disconnected = await subscribe(notify)
+                    break
+                except Exception:
+                    logger.exception("Cannot reconnect anomaly listener")
+                    delay = min(delay * 2, 30)
+    finally:
+        await conn.close(timeout=5)
+
 
 @asynccontextmanager
 async def listen(app: FastAPI):
     app.state.anomaly_event = asyncio.Event()
-
-    def notify(*_):
-        app.state.anomaly_event.set()
-        app.state.anomaly_event = asyncio.Event()
-
     if engine.dialect.name != "postgresql":  # SQLite tests
         yield
         return
 
-    conn = await asyncpg.connect(settings.postgres_url)
-    try:
-        await conn.add_listener("mona_anomaly", notify)
-        yield
-    finally:
-        await conn.close()
+    queue: asyncio.Queue[int] = asyncio.Queue(maxsize=10000)
+
+    def notify(_conn, _pid, _channel, payload: str):
+        app.state.anomaly_event.set()
+        app.state.anomaly_event = asyncio.Event()
+        try:
+            event_id = int(payload)
+            if event_id > 0:
+                queue.put_nowait(event_id)
+        except ValueError, asyncio.QueueFull:
+            logger.warning("Invalid anomaly notification or dispatch queue full")
+
+    conn, disconnected = await subscribe(notify)
+    async with asyncio.TaskGroup() as group:
+        listener = group.create_task(maintain(conn, disconnected, notify))
+        consumer = group.create_task(consume(queue))
+        try:
+            yield
+        finally:
+            listener.cancel()
+            consumer.cancel()
 
 
 class Episode(AnomalySchema):
@@ -49,6 +104,8 @@ def next_episode(
 ) -> Episode | AgentPollResponse | None:
     with SessionLocal() as db:
         agent = require_agent(db, agent_id) if agent_id is not None else None
+        if agent is not None and agent.provider.lower() == "custom":
+            raise HTTPException(409, "Custom agents run directly in MONA")
         if agent is not None and not agent.enabled:
             raise HTTPException(status.HTTP_409_CONFLICT, "Agent is disabled")
         row = db.scalar(

@@ -34,7 +34,6 @@ PROVIDERS = {
     "opencode": "OpenCode",
     "github-copilot": "GitHub Copilot",
     "cursor": "Cursor Agent",
-    "custom": "Custom Agent",
 }
 # Only local, registered executables. Never run a command supplied by the server.
 COMMANDS = {name: adapter.COMMAND for name, adapter in ADAPTERS.items()}

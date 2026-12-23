@@ -337,7 +337,7 @@ def poll(client: httpx2.Client, codex: str | None, args: argparse.Namespace) -> 
                     monitor.stop.set()
                     return
                 provider = agent["provider"].lower()
-                if agent["id"] != str(args.agent) or provider == "webhook":
+                if agent["id"] != str(args.agent) or provider in {"webhook", "custom"}:
                     raise ValueError("Invalid bridge agent")
                 monitor.log(
                     clean(
@@ -383,7 +383,7 @@ def poll(client: httpx2.Client, codex: str | None, args: argparse.Namespace) -> 
                 raise ValueError("Agent UUID mismatch")
             if (
                 agent.get("enabled") is not True
-                or agent["provider"].lower() == "webhook"
+                or agent["provider"].lower() in {"webhook", "custom"}
             ):
                 monitor.stop.set()
                 return
