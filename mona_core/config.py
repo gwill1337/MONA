@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     max_attempts: int = 5
     lockout_seconds: int = 300
     session_ttl: int = 43200
+    webhook_urls: list[str] | None = None
     custom_agent_urls: list[str] | None = None
     custom_agent_encryption_key: SecretStr | None = None
 

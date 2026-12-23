@@ -9,10 +9,11 @@ from uuid import UUID
 from redis import Redis
 from sqlalchemy import func, select
 
+from mona_core import webhook_delivery
 from mona_core.analyses import save_analysis
 from mona_core.celery_conf import app
 from mona_core.config import settings
-from mona_core.custom_agent import AgentError, analyze
+from mona_core.custom_agent import AgentError, analyze, stored_key
 from mona_core.db import Agent, AgentAnalysis, Anomaly, SessionLocal
 from mona_core.schemas.anomalies import AnomalySchema
 
@@ -22,28 +23,27 @@ logger = logging.getLogger(__name__)
 def dispatch_analyses(ids: Sequence[int]) -> None:
     try:
         with SessionLocal() as db:
-            agents = db.scalars(
-                select(Agent.id).where(
-                    Agent.enabled, func.lower(Agent.provider) == "custom"
+            agents = db.execute(
+                select(Agent.id, func.lower(Agent.provider)).where(
+                    Agent.enabled, func.lower(Agent.provider).in_(("custom", "webhook"))
                 )
             ).all()
     except Exception:
-        logger.exception("Cannot list custom agents after anomaly commit")
+        logger.exception("Cannot list integrations after anomaly commit")
         return
     if not agents:
         return
     with Redis.from_url(settings.redis_url, socket_timeout=3) as redis:
         for event_id in ids:
-            for agent_id in agents:
+            for agent_id, provider in agents:
                 # Every replica receives NOTIFY. Reserve before publishing, even
                 # when the per-device cooldown is disabled.
                 key = f"agent:queued:{agent_id}:{event_id}"
                 try:
                     if not redis.set(key, "1", nx=True, ex=3600):
                         continue
-                    analyze_episode.apply_async(
-                        args=(str(agent_id), event_id), retry=False
-                    )
+                    task = send_webhook if provider == "webhook" else analyze_episode
+                    task.apply_async(args=(str(agent_id), event_id), retry=False)
                 except Exception:
                     logger.exception(
                         "Cannot queue analysis for %s / %s", agent_id, event_id
@@ -58,6 +58,27 @@ def claim(agent: Agent, device: str) -> bool:
         return bool(
             redis.set(f"agent:cooldown:{agent.id}:{device}", "1", nx=True, ex=seconds)
         )
+
+
+@app.task(name="ml.send_webhook", ignore_result=True)
+def send_webhook(agent_id: str, event_id: int) -> None:
+    with SessionLocal() as db:
+        agent = db.get(Agent, UUID(agent_id))
+        if not agent or not agent.enabled or agent.provider.lower() != "webhook":
+            return
+        url = agent.settings.get("base_url")
+        row = db.get(Anomaly, event_id)
+        if not url or not row:
+            return
+        event = AnomalySchema.model_validate(row)
+    if not claim(agent, event.device):
+        return
+    try:
+        asyncio.run(
+            webhook_delivery.send(str(url), stored_key(agent), agent.prompt, event)
+        )
+    except AgentError as exc:
+        logger.warning("Webhook %s / anomaly %s: %s", agent_id, event_id, exc)
 
 
 @app.task(name="ml.analyze_episode", ignore_result=True)

@@ -53,7 +53,7 @@ PRIVATE_NETWORKS = tuple(
 )
 
 
-def permitted(address: str, host: str) -> bool:
+def permitted(address: str, host: str, *, private: bool = False) -> bool:
     ip = ip_address(address)
     if isinstance(ip, IPv6Address):
         if ip.ipv4_mapped:
@@ -65,12 +65,12 @@ def permitted(address: str, host: str) -> bool:
     if ip.is_global:
         return True
     # Only explicit roots or the Docker Desktop gateway may reach a LAN.
-    return (
-        settings.custom_agent_urls is not None or host == "host.docker.internal"
-    ) and any(ip in network for network in PRIVATE_NETWORKS)
+    return (private or host == "host.docker.internal") and any(
+        ip in network for network in PRIVATE_NETWORKS
+    )
 
 
-async def destination(root: str) -> tuple[httpx2.URL, str]:
+async def destination(root: str, *, private: bool = False) -> tuple[httpx2.URL, str]:
     url = httpx2.URL(root)
     host = url.raw_host.decode("ascii")
     if not host or "%" in host or url.userinfo or url.port == 0:
@@ -79,9 +79,11 @@ async def destination(root: str) -> tuple[httpx2.URL, str]:
         host, url.port, type=socket.SOCK_STREAM
     )
     addresses = [str(record[4][0]) for record in records]
-    if not addresses or not all(permitted(address, host) for address in addresses):
+    if not addresses or not all(
+        permitted(address, host, private=private) for address in addresses
+    ):
         raise AgentError(
-            "Blocked network address. Private servers require CUSTOM_AGENT_URLS."
+            "Blocked network address. Private servers require an explicit allowlist."
         )
     # Pin the checked IP so DNS cannot change between validation and connect.
     address = next((ip for ip in addresses if ":" not in ip), addresses[0])
@@ -115,6 +117,15 @@ def stored_key(agent: Agent) -> str:
         raise AgentError("Cannot decrypt the saved API key.") from None
 
 
+def save_key(agent: Agent, key: SecretStr | None) -> None:
+    value = credentials(key)
+    agent.settings.pop("encrypted_api_key", None)
+    if value:
+        if not agent.settings.get("base_url"):
+            raise AgentError("Set a URL before saving a key.")
+        agent.settings["encrypted_api_key"] = cipher().encrypt(value.encode()).decode()
+
+
 def configure(agent: Agent, key: SecretStr | None, replace: bool) -> None:
     url = agent.settings.get("base_url")
     if agent.provider.lower() != "custom":
@@ -129,14 +140,7 @@ def configure(agent: Agent, key: SecretStr | None, replace: bool) -> None:
     if agent.enabled and (not url or not agent.model):
         raise AgentError("Base URL and Model / Agent are required to enable analysis.")
     if replace:
-        value = credentials(key)
-        agent.settings.pop("encrypted_api_key", None)
-        if value:
-            if not url:
-                raise AgentError("Set a Base URL before saving a key.")
-            agent.settings["encrypted_api_key"] = (
-                cipher().encrypt(value.encode()).decode()
-            )
+        save_key(agent, key)
 
 
 async def request(url: str, key: str, payload: dict | None = None):
@@ -151,7 +155,9 @@ async def request(url: str, key: str, payload: dict | None = None):
             ) as client,
         ):
             root = endpoint(url)
-            target, host = await destination(root + path)
+            target, host = await destination(
+                root + path, private=settings.custom_agent_urls is not None
+            )
             headers["Host"] = httpx2.URL(root).netloc.decode("ascii")
             async with client.stream(
                 "POST" if payload else "GET",

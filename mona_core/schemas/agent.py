@@ -55,6 +55,11 @@ class AgentSettings(BaseModel):
 
     def normalize_output(self, provider: str) -> None:
         key = provider.lower().translate(str.maketrans("", "", " _-"))
+        if key == "webhook":
+            if "cooldown_seconds" not in self.model_fields_set:
+                self.cooldown_seconds = 0
+            self.save_in_mona = False
+            self.use_mona_mcp = False
         if key == "custom":
             self.save_in_mona = True
             self.use_mona_mcp = False
@@ -87,6 +92,10 @@ class ModelDiscovery(BaseModel):
     base_url: NonEmptyStr
     agent_id: UUID | None = None
     api_key: SecretStr | None = None
+
+
+class WebhookTest(ModelDiscovery):
+    prompt: str = ""
 
 
 class AgentUpdate(BaseModel):

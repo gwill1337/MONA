@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from prometheus_fastapi_instrumentator import Instrumentator
 
+from mona_core import anomaly_listener
 from mona_core.config import settings
 from mona_core.logger import configure_logging
 from mona_core.security import (
@@ -22,7 +23,7 @@ async def lifespan(app: FastAPI):
     seed_admin()
     configure_logging()
 
-    async with long_poll.listen(app):
+    async with anomaly_listener.listen(app):
         yield
 
 
@@ -77,7 +78,7 @@ from mona_core.routers import (  # noqa: F401 E402
     tasks,
     users,
 )
-from mona_core.routers.agents import crud, long_poll  # noqa: F401 E402
+from mona_core.routers.agents import crud, long_poll, webhook  # noqa: F401 E402
 
 app.include_router(monitoring.router_prometheus)
 app.include_router(health.router)
