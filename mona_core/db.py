@@ -296,6 +296,21 @@ class ApiKey(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    @property
+    def status(self) -> Literal["active", "expired", "revoked"]:
+        if self.revoked_at is not None:
+            return "revoked"
+        if self.expires_at is not None:
+            expires = self.expires_at
+            if expires.tzinfo is None:  # SQLite stores UTC without an offset.
+                expires = expires.replace(tzinfo=UTC)
+            if expires <= datetime.now(UTC):
+                return "expired"
+        return "active"
 
 
 class Agent(Base):
