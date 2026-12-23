@@ -127,14 +127,23 @@ def test_report_pages(client, mock_user_auth, db_session):
 @pytest.mark.parametrize(
     "provider, enabled", [("custom", True), ("webhook", True), ("cursor", False)]
 )
-def test_unavailable_agent(client, mock_admin_auth, provider, enabled):
+def test_unavailable_agent(client, mock_admin_auth, provider, enabled, monkeypatch):
+    from mona_core.config import settings
+
+    monkeypatch.setattr(settings, "custom_agent_urls", ["http://localhost:1234/v1"])
     agent = client.post(
         BASE,
         json=dict(
             name="Demo",
             provider=provider,
             enabled=enabled,
-            settings={"save_in_mona": True},
+            model="demo",
+            settings={
+                "save_in_mona": True,
+                "base_url": "http://localhost:1234/v1"
+                if provider == "custom"
+                else None,
+            },
         ),
     ).json()
     assert (

@@ -3,8 +3,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 import mona_core.detectors.ml as ml
-from mona_core.detectors.boosting import WEEK, Profile, dump_model, load_model
 from mona_core.db import Anomaly, DeviceProfile, Metric
+from mona_core.detectors.boosting import WEEK, Profile, dump_model, load_model
 
 STEP = timedelta(seconds=30)
 
@@ -26,6 +26,18 @@ def _seed(db_session, device="srv-1", cpu=30, ram=30, recent=10, history=130):
 
 
 class TestDetectAnomalies:
+    def test_detector_does_not_dispatch_directly(self, db_session, monkeypatch):
+        from mona_core.agent_tasks import analyze_episode
+        from mona_core.db import Agent
+
+        def unexpected(**kwargs):
+            pytest.fail("Only the PostgreSQL listener should enqueue analyses")
+
+        monkeypatch.setattr(analyze_episode, "apply_async", unexpected)
+        db_session.add(Agent(name="local", provider="custom", enabled=True))
+        _seed(db_session, cpu=98, recent=30)
+        assert ml.detect_anomalies()["anomalies_found"] == 1
+
     def test_sustained_cpu_and_replayed_lookback(self, db_session):
         _seed(db_session, cpu=98, recent=30)
         assert ml.detect_anomalies()["anomalies_found"] == 1

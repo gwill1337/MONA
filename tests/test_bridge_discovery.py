@@ -122,7 +122,8 @@ def test_main_menu_receives_anomaly_without_opening_view(simulated_cli, monkeypa
 
     def select(title, options):
         assert title == "MONA Bridge"
-        assert all(event.wait(2) for key, event in received.items() if key != "off")
+        assert all(received[key].wait(2) for key in ("one", "two"))
+        assert not received["custom"].is_set()
         assert not received["off"].is_set()
         return 4
 
@@ -150,7 +151,7 @@ def test_main_menu_receives_anomaly_without_opening_view(simulated_cli, monkeypa
 def test_background_runner_continues_after_escape(monkeypatch, capsys):
     agent_id = uuid4()
     agent = dict(
-        id=str(agent_id), provider="custom", model="demo", name="Demo", enabled=True
+        id=str(agent_id), provider="demo", model="demo", name="Demo", enabled=True
     )
     first, escaped, second, release = Event(), Event(), Event(), Event()
     calls = []
@@ -187,9 +188,9 @@ def test_background_runner_continues_after_escape(monkeypatch, capsys):
     monkeypatch.setattr(cli, "select_option", select)
     monkeypatch.setattr(cli, "escape_pressed", lambda: True)
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
-    monkeypatch.setitem(providers.COMMANDS, "custom", ("demo-cli",))
-    monkeypatch.setitem(runner.RUNNERS, "custom", run)
-    monkeypatch.setitem(permissions.SUPPORTED, "custom", ("restricted",))
+    monkeypatch.setitem(providers.COMMANDS, "demo", ("demo-cli",))
+    monkeypatch.setitem(runner.RUNNERS, "demo", run)
+    monkeypatch.setitem(permissions.SUPPORTED, "demo", ("restricted",))
     monkeypatch.setattr(monitoring, "verify_cli", lambda p, e, profile: profile)
     monkeypatch.setattr(shutil, "which", lambda name: "demo-cli")
     args = argparse.Namespace(agent=None, after_id=None, open_chat=False)

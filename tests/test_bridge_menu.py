@@ -113,7 +113,7 @@ def test_escape_leaves_monitor_running(monkeypatch, capsys):
 
 @pytest.mark.parametrize(
     "provider",
-    ["antigravity", "claude-code", "opencode", "github-copilot", "cursor", "custom"],
+    ["antigravity", "claude-code", "opencode", "github-copilot", "cursor"],
 )
 def test_create_without_codex(monkeypatch, capsys, provider):
     agent_id = uuid4()
@@ -140,6 +140,7 @@ def test_create_without_codex(monkeypatch, capsys, provider):
     assert "Could not parse models for this agent." in output
     assert "1. Use custom" in output
     assert "Webhook" not in output
+    assert "Custom Agent" not in output
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows console")
