@@ -101,6 +101,10 @@ def test_agent_model_catalog(client, mock_admin_auth, mock_redis, monkeypatch):
     assert client.get(url).json() == {"models": []}
     assert client.put(url, json=catalog).status_code == 204
     assert client.get(url).json() == catalog
+    for modes in ([], ["restricted", "read-only", "full-access"]):
+        payload = {"models": [], "permissions": modes}
+        assert client.put(url, json=payload).status_code == 204
+        assert client.get(url).json() == payload
     assert client.put(url, json={"models": [" "]}).status_code == 422
     assert client.get(f"{BASE}/{uuid4()}/models").status_code == 404
     mock_admin_auth.id += 1
@@ -176,7 +180,7 @@ def test_legacy_settings_and_partial_permissions(client, mock_admin_auth, db_ses
     old = client.get(url).json()["settings"]
     assert old["permissions"] == "restricted" and old["working_directory"] is None
     patch = dict(
-        permissions="workspace-write",
+        permissions="read-only",
         working_directory="diagnostics",
         use_mona_mcp=False,
     )
@@ -186,7 +190,7 @@ def test_legacy_settings_and_partial_permissions(client, mock_admin_auth, db_ses
     assert client.get(url + "/poll?after=0").json()["agent"] == updated
     clear = client.patch(url, json={"settings": {"working_directory": None}})
     assert clear.json()["settings"] == {**old, **patch, "working_directory": None}
-    for mode in ("restricted", "read-only", "workspace-write", "full-access"):
+    for mode in ("restricted", "read-only", "full-access"):
         saved = create_agent(client, settings={"permissions": mode})
         assert saved["settings"]["permissions"] == mode
 
@@ -195,6 +199,7 @@ def test_legacy_settings_and_partial_permissions(client, mock_admin_auth, db_ses
     "bad",
     [
         {"permissions": "admin"},
+        {"permissions": "workspace-write"},
         {"permissions": None},
         {"working_directory": "   "},
         {"args": ["--trust"]},
