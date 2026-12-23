@@ -142,6 +142,8 @@ def test_unavailable_agent(client, mock_admin_auth, provider, enabled, monkeypat
                 "save_in_mona": True,
                 "base_url": "http://localhost:1234/v1"
                 if provider == "custom"
+                else "https://example.org/hook"
+                if provider == "webhook"
                 else None,
             },
         ),

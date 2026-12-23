@@ -227,23 +227,25 @@ async def test_notify_without_bridge_and_reconnect(monkeypatch):
 
     from fastapi import FastAPI
 
-    from mona_core.routers.agents import long_poll
+    from mona_core import anomaly_listener
 
     connections = [Mock(add_listener=AsyncMock(), close=AsyncMock()) for _ in range(2)]
     connect = AsyncMock(side_effect=connections)
-    monkeypatch.setattr(long_poll.asyncpg, "connect", connect)
+    monkeypatch.setattr(anomaly_listener.asyncpg, "connect", connect)
     monkeypatch.setattr(
-        long_poll, "engine", SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
+        anomaly_listener,
+        "engine",
+        SimpleNamespace(dialect=SimpleNamespace(name="postgresql")),
     )
     received = asyncio.Queue()
     loop = asyncio.get_running_loop()
     monkeypatch.setattr(
-        long_poll,
+        anomaly_listener,
         "dispatch_analyses",
         lambda ids: loop.call_soon_threadsafe(received.put_nowait, ids),
     )
     app = FastAPI()
-    async with long_poll.listen(app):
+    async with anomaly_listener.listen(app):
         for i, conn in enumerate(connections):
             async with asyncio.timeout(4):
                 while not conn.add_listener.called:
