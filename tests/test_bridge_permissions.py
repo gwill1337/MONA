@@ -1,9 +1,11 @@
+import json
 import subprocess
 from pathlib import Path
 from subprocess import CompletedProcess
 from threading import Event
 from uuid import uuid4
 
+import httpx2
 import pytest
 
 from bridge import monitor as monitoring
@@ -34,6 +36,56 @@ def configured_agent(uid, mode="full-access", **settings):
         prompt="Create marker",
         settings=dict(permissions=mode, **settings),
     )
+
+
+@pytest.mark.parametrize("mode", ["off", "ok", "timeout", "denied", "file_error"])
+def test_bridge_report(mode, simulated_cli, monkeypatch, tmp_path):
+    uid = uuid4()
+    monitor = monitoring.Monitor(uid, Event())
+    agent = configured_agent(
+        uid,
+        "restricted",
+        save_in_mona=mode != "off",
+        output="both",
+        output_directory=str(tmp_path),
+    )
+    agent["updated_at"] = "2026-12-22T15:00:00Z"
+    sent = []
+
+    def handle(request):
+        sent.append(request)
+        if mode == "timeout":
+            raise httpx2.ReadTimeout("timeout")
+        return httpx2.Response(403 if mode == "denied" else 201)
+
+    monkeypatch.setattr(runner, "analyze", lambda *a, **kw: "Final answer")
+    if mode == "file_error":
+
+        def denied(*args):
+            raise PermissionError
+
+        monkeypatch.setattr(runner, "save_report", denied)
+    with httpx2.Client(
+        base_url="https://test/api/v1/", transport=httpx2.MockTransport(handle)
+    ) as client:
+        monitor.dispatch(agent, {"id": 8}, "codex", False, client=client)
+    if mode != "file_error":
+        [report] = tmp_path.glob("*.md")
+        assert report.read_text() == "Final answer\n"
+    if mode == "off":
+        assert not sent
+        return
+    [request] = sent
+    assert request.method == "POST"
+    assert request.url.path == f"/api/v1/integrations/agents/{uid}/analyses"
+    data = json.loads(request.content)
+    assert data.pop("duration_ms") >= 0
+    assert data == dict(
+        anomaly_id=8, response="Final answer", agent_updated_at=agent["updated_at"]
+    )
+    log = "\n".join(message for _, message in monitor.history)
+    assert "Analysis failed" not in log
+    assert ("saved in MONA" in log) == (mode in {"ok", "file_error"})
 
 
 def test_approval_and_external_mcp(simulated_cli, monkeypatch, tmp_path, capsys):
