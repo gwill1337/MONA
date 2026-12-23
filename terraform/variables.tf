@@ -106,3 +106,9 @@ variable "exporters" {
   type    = string
   default = ""
 }
+
+variable "custom_agent_urls" {
+  description = "Optional exact Custom Agent API roots. An empty list blocks all."
+  type        = list(string)
+  default     = null
+}

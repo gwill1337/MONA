@@ -138,6 +138,9 @@ resource "helm_release" "mona_app" {
   values = [
     file("${path.module}/../mona-chart/values.yaml"),
     yamlencode({
+      customAgent = {
+        urls = var.custom_agent_urls
+      }
       prometheus = {
         enabled = var.prometheus_enabled
         external = {

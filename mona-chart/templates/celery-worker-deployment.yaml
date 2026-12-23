@@ -83,6 +83,9 @@ spec:
             - "--concurrency=1"
             {{- end }}
           env:
+            {{- if eq $queue "ml" }}
+            {{- include "mona.customAgentEnv" . | nindent 12 }}
+            {{- end }}
             {{- if .Values.redis.enabled }}
             - name: REDIS_URL
               value: "redis://redis:6379"

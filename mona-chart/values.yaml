@@ -1,4 +1,8 @@
 ---
+customAgent:
+  # Optional Secret containing CUSTOM_AGENT_ENCRYPTION_KEY.
+  existingSecret: "mona-agent-credentials"
+
 global:
   namespace: mona
   # Metrics for physical PC: IP/hostname must be accessible FROM Prometheus POD (firewall, routing).

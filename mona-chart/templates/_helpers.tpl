@@ -82,6 +82,21 @@ http://prometheus-main-metrics.{{ .Release.Namespace }}.svc:{{ .Values.prometheu
 {{- printf "%s-prometheus-metrics" .Release.Name | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
 
+{{- define "mona.customAgentEnv" -}}
+{{- if ne .Values.customAgent.urls nil }}
+- name: CUSTOM_AGENT_URLS
+  value: {{ .Values.customAgent.urls | toJson | quote }}
+{{- end }}
+{{- with .Values.customAgent.existingSecret }}
+- name: CUSTOM_AGENT_ENCRYPTION_KEY
+  valueFrom:
+    secretKeyRef:
+      name: {{ . | quote }}
+      key: CUSTOM_AGENT_ENCRYPTION_KEY
+      optional: true
+{{- end }}
+{{- end -}}
+
 {{- define "mona.prometheusClusterRole" -}}
 {{- printf "%s-%s-prometheus-discovery" .Release.Namespace .Release.Name | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
