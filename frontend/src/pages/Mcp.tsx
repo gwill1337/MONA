@@ -156,7 +156,7 @@ export const MCP: React.FC = () => {
                                 <p id="mcp-write-help" className="mt-1 text-xs leading-5 text-neutral-400">
                                     {writeAccess
                                         ? "Clients can add or remove devices, train models and change the active model. Automated agents may do this without confirmation."
-                                        : "Read only. This key can inspect devices, metrics, anomalies and model status."}
+                                        : "Read only. This key can inspect devices, metrics, anomalies, model status and saved agent reports."}
                                 </p>
                             </div>
                             <Toggle id="mcp-write" aria-describedby="mcp-write-help" checked={writeAccess}

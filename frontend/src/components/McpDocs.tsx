@@ -428,7 +428,8 @@ MONA_AUTH = "Bearer ${key}"`;
 
                 {/* Security note */}
                 <Callout kind="warn" title="Keep your API key private">
-                    Anyone with the key can read monitoring data. Only grant write access to
+                    Anyone with the key can read monitoring data and saved agent reports,
+                    which may include log excerpts. Only grant write access to
                     clients you trust to manage devices and models. The switch in the form
                     sets permissions for the next key. Under Issued keys, change Write access
                     and select Save to apply it. Revoking a key is permanent.
