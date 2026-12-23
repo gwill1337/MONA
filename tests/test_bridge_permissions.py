@@ -198,6 +198,39 @@ def test_restricted_filters_global_mcp(simulated_cli, tmp_path):
     assert "--disable unified_exec" in " ".join(args)
 
 
+@pytest.mark.parametrize("enabled", [True, False])
+def test_restricted_context_prompt(enabled, simulated_cli, tmp_path, monkeypatch):
+    policy = permissions.LocalPolicy("https://test", tmp_path, ("alerts",))
+    agent = configured_agent(uuid4(), "restricted", use_mona_mcp=enabled)
+    profile = permissions.verify_cli(
+        "codex", "codex", permissions.profile_for(policy, agent)
+    )
+    episode = {"id": 42, "device": "host"}
+
+    def inspect_prompt(executable, payload, *args, **kwargs):
+        prompt, data = payload.decode().rsplit("\n", 1)
+        assert json.loads(data)["anomaly"] == episode
+        assert kwargs["mcp"] is enabled
+        if enabled:
+            assert "First call get_anomaly_context" in prompt
+            assert "get_device_metrics" not in prompt
+            assert "get_mona_anomalies" not in prompt
+            assert "context tool is unavailable" in prompt and "and stop" in prompt
+            assert "access is denied" in prompt
+            assert "before_minutes=30" in prompt and "after_minutes=5" in prompt
+        else:
+            assert "get_anomaly_context" not in prompt and "Do not use MCP" in prompt
+        return "OK"
+
+    monkeypatch.setattr(runner, "analyze", inspect_prompt)
+    assert (
+        runner.run_agent(
+            "codex", agent, episode, False, None, profile=profile, current=lambda: True
+        )
+        == "OK"
+    )
+
+
 def test_stop_during_probe(simulated_cli, monkeypatch):
     uid = uuid4()
     monitor = monitoring.Monitor(uid, Event())

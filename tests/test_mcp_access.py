@@ -1,9 +1,11 @@
 import asyncio
 import hashlib
+import json
 import runpy
 import socket
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from uuid import uuid4
 
 import httpx2
 import pytest
@@ -11,7 +13,7 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy import create_engine, inspect
 
-from mona_core.db import ApiKey, Device
+from mona_core.db import AgentAnalysis, Anomaly, ApiKey, Device, Metric
 
 
 def issue(client, **options):
@@ -125,6 +127,9 @@ async def test_mcp_access_over_sse(
         "get_mona_devices",
         "get_device_metrics",
         "get_mona_anomalies",
+        "get_anomaly_context",
+        "get_similar_anomalies",
+        "get_agent_reports",
         "get_mona_health",
         "get_prometheus_targets",
         "get_task_status",
@@ -208,6 +213,7 @@ async def test_mcp_access_over_sse(
                 assert await reader.list_prompts()
                 assert await reader.list_resources()
                 await reader.call_tool("get_mona_devices", {})
+                await check_investigation_tools(reader, db_session)
                 for name, args in writes.items():
                     result = await reader.call_tool(name, args, raise_on_error=False)
                     assert result.is_error
@@ -234,3 +240,43 @@ async def test_mcp_access_over_sse(
         finally:
             server.should_exit = True
             await task
+
+
+async def check_investigation_tools(reader, db):
+    fields = dict(device="host", cpu=80, ram=55, timestamp=datetime.now(UTC))
+    metric = Metric(**fields)
+    db.add(metric)
+    db.flush()
+    event = Anomaly(**fields, metric_id=metric.id, reason="CPU", score=0.8)
+    db.add(event)
+    db.flush()
+    db.add(
+        AgentAnalysis(
+            anomaly_id=event.id,
+            agent_id=uuid4(),
+            agent_name="Test",
+            provider="codex",
+            response="Saved analysis",
+        )
+    )
+    db.commit()
+
+    async def read(tool, **args):
+        result = await reader.call_tool(tool, args)
+        return json.loads(result.content[0].text)
+
+    context = await read("get_anomaly_context", anomaly_id=event.id)
+    assert context["anomaly"]["id"] == event.id
+    matches = await read("get_similar_anomalies", anomaly_id=event.id)
+    assert matches["data"] == []
+    reports = await read("get_agent_reports", anomaly_id=event.id)
+    assert reports["items"][0]["response"] == "Saved analysis"
+    timestamp = context["anomaly"]["timestamp"]
+    metrics = await read(
+        "get_device_metrics",
+        device="host",
+        mode="summary",
+        start_time=timestamp,
+        end_time=timestamp,
+    )
+    assert metrics["summary"]["count"] == 1
