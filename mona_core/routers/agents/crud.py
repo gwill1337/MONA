@@ -73,7 +73,7 @@ def catalog_key(
     return f"agent_models:{user.id}:{agent.id}:{agent.provider}"
 
 
-@user_router.get(AGENT + "/models")
+@user_router.get(AGENT + "/models", response_model_exclude_none=True)
 async def list_models(key: str = Depends(catalog_key)) -> AgentModels:
     cached = await redis_client.get(key)
     return AgentModels.model_validate_json(cached) if cached else AgentModels(models=[])

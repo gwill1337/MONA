@@ -17,6 +17,9 @@ from mona_core.schemas.anomalies import AnomalySchema
 NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
+PermissionMode = Literal["restricted", "read-only", "full-access"]
+
+
 class AnalysisOut(BaseModel):
     id: int
     agent_name: str
@@ -34,6 +37,7 @@ class AnalysisPage(BaseModel):
 
 
 class AgentModels(BaseModel):
+    permissions: list[PermissionMode] | None = None
     models: list[Annotated[NonEmptyStr, Field(max_length=200)]] = Field(max_length=500)
 
 
@@ -48,9 +52,7 @@ class AgentSettings(BaseModel):
     open_in_chat: bool = True
     save_in_mona: bool = Field(default=False, strict=True)
     use_mona_mcp: bool = True
-    permissions: Literal[
-        "restricted", "read-only", "workspace-write", "full-access"
-    ] = "restricted"
+    permissions: PermissionMode = "restricted"
     working_directory: NonEmptyStr | None = None
 
     def normalize_output(self, provider: str) -> None:
