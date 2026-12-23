@@ -57,6 +57,7 @@ export function AgentSettings({ ref, provider, name, open }: Props) {
     const patch = changes(draft, selected ?? newAgent(name, provider));
     const dirty = Object.keys(patch).length > 0;
     const path = selected ? agentsPath + "/" + selected.id : agentsPath;
+    const custom = provider === "custom";
 
     function canClose() {
         return !busy && (!dirty || window.confirm("Discard unsaved changes?"));
@@ -66,7 +67,7 @@ export function AgentSettings({ ref, provider, name, open }: Props) {
     useEffect(() => {
         setCatalog([]);
         setPermissions(null);
-        if (!open || !selected) return;
+        if (!open || !selected || custom) return;
         const controller = new AbortController();
         const { signal } = controller;
         async function refresh() {
@@ -84,7 +85,7 @@ export function AgentSettings({ ref, provider, name, open }: Props) {
             window.clearInterval(timer);
             controller.abort();
         };
-    }, [open, path, selected]);
+    }, [open, path, selected, custom]);
 
     useEffect(() => {
         if (!open) return;
@@ -125,7 +126,17 @@ export function AgentSettings({ ref, provider, name, open }: Props) {
         setNotice("");
         setError("");
         try {
-            if (action === "test") {
+            if (action === "test" && custom) {
+                const data = await apiFetch<{ models: string[] }>(agentsPath + "/custom/models", {
+                    method: "POST", timeout: 10000,
+                    data: {
+                        agent_id: selected?.has_api_key ? selected.id : undefined,
+                        base_url: draft.settings.base_url, api_key: draft.api_key,
+                    },
+                });
+                setCatalog(data.models);
+                setNotice(data.models.length ? `Found ${data.models.length} model(s).` : "No models returned. Enter an ID manually.");
+            } else if (action === "test") {
                 await apiFetch(path + "/poll", { params: { timeout: 1 }, timeout: 6000 });
                 setNotice("Poll endpoint reachable. Local CLI status is unknown.");
             } else if (action === "delete") {
@@ -158,7 +169,7 @@ export function AgentSettings({ ref, provider, name, open }: Props) {
         );
     }
 
-    const models = new Set(catalog.length ? catalog : agents.flatMap(a => a.model ? [a.model] : []));
+    const models = new Set(custom || catalog.length ? catalog : agents.flatMap(a => a.model ? [a.model] : []));
     if (provider === "codex" && !catalog.length) models.add("gpt-6-luna");
 
     return (
@@ -185,13 +196,15 @@ export function AgentSettings({ ref, provider, name, open }: Props) {
                         </button>
                     </div>
                 )}
-                {selected && <CopyAgentId key={selected.id} id={selected.id} />}
-                <AgentFields permissions={selected ? permissions : null} draft={draft} models={[...models]} hasCatalog={catalog.length > 0} onChange={next => {
+                {selected && !custom && <CopyAgentId key={selected.id} id={selected.id} />}
+                <AgentFields permissions={selected ? permissions : null} draft={draft} models={[...models]} hasCatalog={catalog.length > 0}
+                    discover={() => void run("test")} checking={busy === "test"} onChange={next => {
+                    if (custom && (next.settings.base_url !== draft.settings.base_url || next.api_key !== draft.api_key)) setCatalog([]);
                     setDraft(next);
                     setError("");
                     setNotice("");
                 }} />
-                {selected && (
+                {selected && !custom && (
                     <div className={field}>
                         <AgentLabel htmlFor="agent-poll" text="Long poll URL" />
                         <input id="agent-poll" readOnly className={`${control} font-mono text-xs`} onFocus={e => e.target.select()}
@@ -207,11 +220,11 @@ export function AgentSettings({ ref, provider, name, open }: Props) {
                                 onClick={() => void run("delete")}>
                                 <Trash2 size={16} /> Delete
                             </button>
-                            <button type="button" className={`${control} flex items-center gap-2`}
+                            {!custom && <button type="button" className={`${control} flex items-center gap-2`}
                                 disabled={!selected.enabled || dirty} onClick={() => void run("test")}
                                 title="Check the saved agent’s MONA endpoint without running the CLI">
                                 <Unplug size={16} /> {busy === "test" ? "Checking…" : "Test poll"}
-                            </button>
+                            </button>}
                         </>
                     )}
                     <button type="submit" disabled={!!selected && !dirty}

@@ -5,6 +5,8 @@ import { control, field } from "./styles";
 import { providerGroup, supportsChat, type AgentDraft, type Settings } from "./agents";
 
 interface Props {
+    discover: () => void;
+    checking: boolean;
     draft: AgentDraft;
     permissions: Settings["permissions"][] | null;
     models: string[];
@@ -19,7 +21,7 @@ const outputs = [
 const switchLabel = "flex items-center gap-3 has-disabled:opacity-50 [&_label]:cursor-pointer";
 const outputPosition = { chat: "translate-x-0", markdown: "translate-x-full", both: "translate-x-[200%]" };
 
-export function AgentFields({ permissions, draft, models, hasCatalog, onChange }: Props) {
+export function AgentFields({ permissions, draft, models, hasCatalog, onChange, discover, checking }: Props) {
     const { settings } = draft;
     const provider = providerGroup(draft.provider);
     const managed = provider !== "custom";
@@ -46,10 +48,34 @@ export function AgentFields({ permissions, draft, models, hasCatalog, onChange }
                 </div>
             </div>
             <div className="grid gap-x-5 gap-y-3 @min-[500px]:grid-cols-2 @min-[720px]:grid-cols-3">
+                {!managed && <>
+                    <div className={field}>
+                        <AgentLabel htmlFor="agent-url" text="Base URL" />
+                        <input id="agent-url" type="url" required={draft.enabled} className={control}
+                            placeholder="http://host.docker.internal:11434/v1" value={settings.base_url ?? ""}
+                            onChange={e => configure({ base_url: e.target.value || null })} />
+                    </div>
+                    <div className={field}>
+                        <div className="flex items-center justify-between">
+                            <AgentLabel htmlFor="agent-key" text="API Key" />
+                            {draft.has_api_key && <button type="button" className="text-xs hover:text-white"
+                                onClick={() => edit({ api_key: draft.api_key === null ? undefined : null })}>
+                                {draft.api_key === null ? "Keep saved key" : "Remove saved key"}
+                            </button>}
+                        </div>
+                        <input id="agent-key" type="password" autoComplete="new-password" className={control}
+                            placeholder={draft.api_key === null ? "Key will be removed" : draft.has_api_key ? "Saved · enter to replace" : "Optional"}
+                            value={draft.api_key ?? ""} onChange={e => edit({ api_key: e.target.value || undefined })} />
+                    </div>
+                </>}
                 <div className={field}>
                     <div className="flex flex-wrap items-center justify-between gap-x-2">
-                        <AgentLabel htmlFor="agent-model" text="Model" />
-                        {provider !== "custom" && (
+                        <AgentLabel htmlFor="agent-model" text={managed ? "Model" : "Model / Agent"} />
+                        {!managed ? (
+                            <button type="button" className="text-xs hover:text-white" disabled={!settings.base_url} onClick={discover}>
+                                {checking ? "Loading…" : "Load models"}
+                            </button>
+                        ) : (
                             <span className="text-xs" aria-live="polite">
                                 {hasCatalog ? `${models.length} from bridge`
                                     : provider === "claude-code" || provider === "github-copilot" ? "Enter a model ID or use the CLI default"
@@ -58,14 +84,15 @@ export function AgentFields({ permissions, draft, models, hasCatalog, onChange }
                         )}
                     </div>
                     <div className="relative">
-                        <input id="agent-model" className={`${control} w-full pr-11!`} placeholder="CLI default"
+                        <input id="agent-model" className={`${control} w-full pr-11!`} required={!managed && draft.enabled}
+                            placeholder={managed ? "CLI default" : "Enter a model or agent ID"}
                             value={draft.model ?? ""} onChange={e => edit({ model: e.target.value || null })} />
                         {models.length > 0 && (
                             <div className="absolute inset-y-0 right-0 grid w-10 place-items-center rounded-xl focus-within:outline focus-within:outline-white">
                                 <ChevronDown size={16} />
                                 <select className="absolute inset-0 w-full opacity-0" aria-label="Choose model"
                                     value={draft.model ?? ""} onChange={e => edit({ model: e.target.value || null })}>
-                                    <option value="">CLI default</option>
+                                    <option value="">{managed ? "CLI default" : "Choose an ID"}</option>
                                     {draft.model && !models.includes(draft.model) && <option value={draft.model}>{draft.model}</option>}
                                     {models.map(id => <option key={id} value={id}>{id}</option>)}
                                 </select>
@@ -73,6 +100,7 @@ export function AgentFields({ permissions, draft, models, hasCatalog, onChange }
                         )}
                     </div>
                 </div>
+                {managed && <>
                 <div className={field}>
                     <AgentLabel htmlFor="agent-effort" text="Reasoning" />
                     <input disabled={provider === "cursor"} id="agent-effort" list="agent-reasoning" className={control} placeholder="CLI default"
@@ -96,8 +124,9 @@ export function AgentFields({ permissions, draft, models, hasCatalog, onChange }
                         ))}
                     </div>
                 </fieldset>
+                </>}
             </div>
-            {provider !== "custom" && (
+            {managed && (
                 <div className="grid gap-x-5 gap-y-3 @min-[720px]:grid-cols-3">
                     <div className={field}>
                         <AgentLabel htmlFor="agent-permissions" text="Permissions" />
@@ -131,7 +160,7 @@ export function AgentFields({ permissions, draft, models, hasCatalog, onChange }
                     )}
                 </div>
             )}
-            <div className={`grid gap-x-5 gap-y-3 @min-[500px]:grid-cols-2 ${settings.output !== "chat" ? "@min-[720px]:grid-cols-3" : ""}`}>
+            <div className={`grid gap-x-5 gap-y-3 @min-[500px]:grid-cols-2 ${!managed || settings.output !== "chat" ? "@min-[720px]:grid-cols-3" : ""}`}>
                 <div className={field}>
                     <AgentLabel htmlFor="agent-trigger" text="Trigger" />
                     <input id="agent-trigger" className={`${control} text-neutral-400!`} value="Anomaly detected" readOnly />
@@ -142,7 +171,9 @@ export function AgentFields({ permissions, draft, models, hasCatalog, onChange }
                         value={Number.isNaN(settings.cooldown_seconds) ? "" : settings.cooldown_seconds}
                         onChange={e => configure({ cooldown_seconds: e.target.valueAsNumber })} />
                 </div>
-                {settings.output !== "chat" && (
+                {!managed ? (
+                    <p className="self-end py-3 text-neutral-400">Reports are saved in MONA automatically.</p>
+                ) : settings.output !== "chat" && (
                     <div className={`${field} @min-[500px]:col-span-2 @min-[720px]:col-span-1`}>
                         <AgentLabel htmlFor="agent-folder" text="Markdown folder" />
                         <input id="agent-folder" className={control} placeholder="~/MONA/reports" value={settings.output_directory ?? ""}
@@ -150,25 +181,23 @@ export function AgentFields({ permissions, draft, models, hasCatalog, onChange }
                     </div>
                 )}
             </div>
-            <div className="flex flex-wrap gap-x-8 gap-y-3 border-y border-white/10 py-3 md:[@media(max-height:780px)]:py-1">
+            {managed && <div className="flex flex-wrap gap-x-8 gap-y-3 border-y border-white/10 py-3 md:[@media(max-height:780px)]:py-1">
                 <div className={switchLabel}>
                     <Toggle id="agent-chat" checked={settings.output !== "markdown" && settings.open_in_chat} disabled={!chat || settings.output === "markdown"}
                         onChange={e => configure({ open_in_chat: e.target.checked })} />
                     <AgentLabel htmlFor="agent-chat" text="Open in chat" />
                 </div>
-                {managed && (
-                    <div className={switchLabel}>
-                        <Toggle id="agent-save-in-mona" checked={settings.save_in_mona}
-                            onChange={e => configure({ save_in_mona: e.target.checked })} />
-                        <AgentLabel htmlFor="agent-save-in-mona" text="Save in MONA" />
-                    </div>
-                )}
+                <div className={switchLabel}>
+                    <Toggle id="agent-save-in-mona" checked={settings.save_in_mona}
+                        onChange={e => configure({ save_in_mona: e.target.checked })} />
+                    <AgentLabel htmlFor="agent-save-in-mona" text="Save in MONA" />
+                </div>
                 <div className={switchLabel}>
                     <Toggle disabled={provider === "cursor" && !settings.use_mona_mcp} id="agent-mcp" checked={settings.use_mona_mcp}
                         onChange={e => configure({ use_mona_mcp: e.target.checked })} />
                     <AgentLabel htmlFor="agent-mcp" text={provider === "cursor" ? "Cursor requires MCP off" : "Use MONA MCP"} />
                 </div>
-            </div>
+            </div>}
             <div className={field}>
                 <AgentLabel htmlFor="agent-prompt" text="Prompt" />
                 <textarea id="agent-prompt" rows={4} className={`${control} resize-y leading-[1.7] md:[@media(max-height:920px)]:h-16`} value={draft.prompt}

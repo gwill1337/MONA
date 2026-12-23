@@ -1,6 +1,7 @@
 import { apiFetch } from "../../api";
 
 export type Settings = {
+    base_url?: string | null;
     reasoning_effort: string | null;
     cooldown_seconds: number;
     output: "chat" | "markdown" | "both";
@@ -13,6 +14,8 @@ export type Settings = {
 };
 
 export type AgentDraft = {
+    api_key?: string | null;
+    has_api_key?: boolean;
     name: string;
     provider: string;
     model: string | null;
@@ -60,7 +63,8 @@ export async function loadAgents(provider: string, signal: AbortSignal) {
     const limit = 1000;
     for (let offset = 0; ; offset += limit) {
         const page = await apiFetch<Agent[]>(agentsPath, { signal, params: { limit, offset } });
-        agents.push(...page.filter(agent => providerGroup(agent.provider) === provider));
+        agents.push(...page.filter(agent => provider === "custom"
+            ? agent.provider.toLowerCase() === "custom" : providerGroup(agent.provider) === provider));
         if (page.length < limit) return agents;
     }
 }
@@ -68,7 +72,7 @@ export async function loadAgents(provider: string, signal: AbortSignal) {
 // PATCH only edited fields, including individual keys inside the JSONB settings.
 export function changes(draft: AgentDraft, original: AgentDraft) {
     const { settings, name, prompt, model, enabled } = draft;
-    const fields = { name, prompt, model, enabled };
+    const fields = { name, prompt, model, enabled, api_key: draft.api_key };
     const patch = Object.fromEntries(Object.entries(fields).filter(
         ([key, value]) => original[key as keyof typeof fields] !== value,
     ));
