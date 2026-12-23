@@ -236,11 +236,20 @@ Report the anomaly ID, findings, actions, and missing evidence in the user's lan
             path = save_report(folder, episode["id"], provider, reply)
         except PermissionError:
             target = Path.home() / "MONA" / "reports" / Path(folder or ".").expanduser()
-            raise ProfileError(
+            message = (
                 f"Analysis completed for #{episode['id']}. Markdown write denied in {target}. "
                 "Check Markdown folder permissions. No automatic retry."
-            ) from None
-        (emit or print)(f"Markdown: {path}")
+            )
+            if settings.get("save_in_mona") is not True:
+                raise ProfileError(message) from None
+            (emit or print)(message)
+        except (OSError, ValueError) as exc:
+            if settings.get("save_in_mona") is not True:
+                raise
+            (emit or print)(f"Markdown not saved ({type(exc).__name__}).")
+        else:
+            (emit or print)(f"Markdown: {path}")
+    return reply
 
 
 RUNNERS = dict.fromkeys(COMMANDS, run_agent)

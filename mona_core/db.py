@@ -222,6 +222,29 @@ class Anomaly(Base):
     )
 
 
+class AgentAnalysis(Base):
+    __tablename__ = "agent_analyses"
+
+    id: Mapped[int_pk]
+    anomaly_id: Mapped[int] = mapped_column(
+        ForeignKey("anomalies.id", ondelete="CASCADE")
+    )
+    # Keep the original identity and label even if the agent is deleted.
+    agent_id: Mapped[UUID]
+    agent_name: Mapped[str]
+    provider: Mapped[str]
+    model: Mapped[str | None]
+    response: Mapped[str]
+    duration_ms: Mapped[int | None]
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
+
+    __table_args__ = (
+        UniqueConstraint("anomaly_id", "agent_id", name="uq_agent_analysis_episode"),
+    )
+
+
 class TrainedModel(Base):
     __tablename__ = "trained_models"
 

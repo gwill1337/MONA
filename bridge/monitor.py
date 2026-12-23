@@ -153,7 +153,28 @@ class Monitor:
                 else:
                     print("Agent changed. Review the new configuration.")
 
-    def dispatch(self, agent, episode, codex, open_chat):
+    def send_report(self, client, agent, uid, reply, duration_ms):
+        if not reply or not reply.strip():
+            self.log(f"No final text for #{uid}. Nothing saved in MONA.")
+            return
+        payload = dict(
+            anomaly_id=uid,
+            response=reply,
+            duration_ms=duration_ms,
+            agent_updated_at=agent.get("updated_at"),
+        )
+        try:
+            client.post(
+                f"{self.path}/analyses", json=payload, timeout=10
+            ).raise_for_status()
+        except httpx2.HTTPStatusError as exc:
+            self.log(f"MONA rejected report #{uid} (HTTP {exc.response.status_code}).")
+        except (httpx2.HTTPError, ValueError) as exc:
+            self.log(f"Could not confirm saving #{uid} in MONA ({type(exc).__name__}).")
+        else:
+            self.log(f"Report #{uid} saved in MONA.")
+
+    def dispatch(self, agent, episode, codex, open_chat, *, client=None):
         provider, uid = agent["provider"].lower(), episode["id"]
         if (
             self.stop.is_set()
@@ -198,7 +219,7 @@ class Monitor:
                     self.revoke()
                 return
             self.started = monotonic()
-            RUNNERS[provider](
+            reply = RUNNERS[provider](
                 executable,
                 agent,
                 episode,
@@ -207,7 +228,10 @@ class Monitor:
                 profile=profile,
                 current=current,
             )
-            self.log(f"[ Done #{uid} in {monotonic() - self.started:.1f}s ]")
+            elapsed = monotonic() - self.started
+            self.log(f"[ Done #{uid} in {elapsed:.1f}s ]")
+            if agent.get("settings", {}).get("save_in_mona") is True and current():
+                self.send_report(client, agent, uid, reply, round(elapsed * 1000))
             if current():
                 self.update("Waiting for anomalies...")
         except ProfileError as exc:
@@ -364,7 +388,7 @@ def poll(client: httpx2.Client, codex: str | None, args: argparse.Namespace) -> 
                 monitor.stop.set()
                 return
             provider, after = agent["provider"].lower(), episode["id"]
-            monitor.dispatch(agent, episode, codex, args.open_chat)
+            monitor.dispatch(agent, episode, codex, args.open_chat, client=client)
         except httpx2.HTTPError as exc:
             if monitor.foreground:
                 raise

@@ -16,6 +16,22 @@ from mona_core.schemas.anomalies import AnomalySchema
 NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
+class AnalysisOut(BaseModel):
+    id: int
+    agent_name: str
+    provider: str
+    model: str | None
+    duration_ms: int | None
+    created_at: datetime
+    response: str
+    anomaly: AnomalySchema
+
+
+class AnalysisPage(BaseModel):
+    items: list[AnalysisOut]
+    has_more: bool
+
+
 class AgentModels(BaseModel):
     models: list[Annotated[NonEmptyStr, Field(max_length=200)]] = Field(max_length=500)
 
@@ -28,6 +44,7 @@ class AgentSettings(BaseModel):
     output: Literal["chat", "markdown", "both"] = "chat"
     output_directory: NonEmptyStr | None = None
     open_in_chat: bool = True
+    save_in_mona: bool = Field(default=False, strict=True)
     use_mona_mcp: bool = True
     permissions: Literal[
         "restricted", "read-only", "workspace-write", "full-access"
@@ -87,6 +104,22 @@ class AgentOut(AgentBase):
     id: UUID
     created_at: datetime
     updated_at: datetime
+
+
+class AnalysisCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    anomaly_id: int = Field(gt=0, le=2**31 - 1, strict=True)
+    response: str = Field(max_length=262144)
+    duration_ms: int | None = Field(default=None, ge=0, le=2**31 - 1, strict=True)
+    agent_updated_at: datetime | None = None
+
+    @field_validator("response")
+    @classmethod
+    def validate_report(cls, value: str) -> str:
+        if not value.strip() or "\x00" in value:
+            raise ValueError("Expected a non-empty text report")
+        return value
 
 
 class AgentPollResponse(AnomalySchema):

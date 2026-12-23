@@ -5,15 +5,20 @@ from fastapi import Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from mona_core.analyses import save_analysis
 from mona_core.config import redis_client
-from mona_core.db import Agent
+from mona_core.db import Agent, AgentAnalysis, Anomaly
 from mona_core.schemas.agent import (
     AgentCreate,
     AgentModels,
     AgentOut,
     AgentSettings,
     AgentUpdate,
+    AnalysisCreate,
+    AnalysisOut,
+    AnalysisPage,
 )
+from mona_core.schemas.anomalies import AnomalySchema
 from mona_core.schemas.auth import UserSession
 from mona_core.security import admin_router, get_current_user, get_db, user_router
 
@@ -91,6 +96,75 @@ def update_agent(
     db.commit()
     db.refresh(agent)
     return agent
+
+
+@user_router.get("/agent-analyses")
+def list_analyses(
+    before_id: int | None = Query(None, ge=1),
+    limit: int = Query(10, ge=1, le=50),
+    db: Session = Depends(get_db),
+) -> AnalysisPage:
+    query = select(AgentAnalysis, Anomaly).join(Anomaly)
+    if before_id is not None:
+        query = query.where(AgentAnalysis.id < before_id)
+    rows = db.execute(query.order_by(AgentAnalysis.id.desc()).limit(limit + 1)).all()
+    return AnalysisPage(
+        items=[
+            AnalysisOut(
+                id=report.id,
+                agent_name=report.agent_name,
+                provider=report.provider,
+                model=report.model,
+                duration_ms=report.duration_ms,
+                created_at=report.created_at,
+                response=report.response,
+                anomaly=AnomalySchema.model_validate(anomaly),
+            )
+            for report, anomaly in rows[:limit]
+        ],
+        has_more=len(rows) > limit,
+    )
+
+
+@admin_router.post(AGENT + "/analyses", status_code=status.HTTP_201_CREATED)
+def report_analysis(
+    agent_id: UUID, body: AnalysisCreate, db: Session = Depends(get_db)
+) -> dict[str, int]:
+    agent = require_agent(db, agent_id, lock=True)
+    if (
+        not agent.enabled
+        or agent.provider.lower()
+        not in {
+            "codex",
+            "claude-code",
+            "opencode",
+            "github-copilot",
+            "cursor",
+            "antigravity",
+        }
+        or agent.settings.get("save_in_mona") is not True
+        or (
+            body.agent_updated_at is not None
+            and body.agent_updated_at != agent.updated_at
+        )
+    ):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "Agent changed or reporting disabled"
+        )
+    if (
+        db.get(
+            Anomaly, body.anomaly_id, with_for_update={"read": True, "key_share": True}
+        )
+        is None
+    ):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Anomaly not found")
+    report_id = save_analysis(
+        db, agent, body.anomaly_id, body.response, body.duration_ms
+    )
+    if report_id is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Report already saved")
+    db.commit()
+    return {"id": report_id}
 
 
 @admin_router.delete(AGENT, status_code=status.HTTP_204_NO_CONTENT)
