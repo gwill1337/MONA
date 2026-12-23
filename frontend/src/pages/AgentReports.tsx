@@ -3,7 +3,7 @@ import { ChevronDown, Download } from "lucide-react";
 import { Link } from "react-router-dom";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { AntigravityIcon, ClaudeCodeIcon, CodexIcon, CursorAgentIcon, CustomAgentIcon, GitHubCopilotIcon, OpenCodeIcon } from "../components/AgentIcons";
+import { AntigravityIcon, ClaudeCodeIcon, CodexIcon, CursorAgentIcon, CustomAgentIcon, GitHubCopilotIcon, OpenCodeIcon, WebhookIcon } from "../components/AgentIcons";
 import { RawSamplesDialog } from "../components/anomalyFeed";
 import { providerGroup } from "../components/integrations/agents";
 import { control } from "../components/integrations/styles";
@@ -14,7 +14,7 @@ import type { AgentReport } from "../types/Types";
 const icons = {
     codex: CodexIcon, "claude-code": ClaudeCodeIcon, opencode: OpenCodeIcon,
     "github-copilot": GitHubCopilotIcon, cursor: CursorAgentIcon,
-    antigravity: AntigravityIcon, custom: CustomAgentIcon,
+    antigravity: AntigravityIcon, custom: CustomAgentIcon, webhook: WebhookIcon,
 };
 const date = new Intl.DateTimeFormat(undefined, {
     day: "2-digit", month: "short", year: "numeric", hour: "2-digit",

@@ -2,6 +2,9 @@ import { useId, useLayoutEffect, useRef, useState } from "react";
 import { CircleHelp } from "lucide-react";
 
 const hints = {
+    "Endpoint URL": "Full URL for JSON POST requests. For private hosts configure WEBHOOK_URLS.",
+    "Authentication": "Choose Bearer Token if the receiver requires an Authorization header.",
+    "Prompt (optional)": "Sent alongside the anomaly. Leave blank to send null.",
     "Save in MONA": "Also send the final report to MONA. Sign in to Bridge as a MONA administrator. Reports may contain local data.",
     "UUID": "Use this unique ID to connect the bridge to this agent, even if you rename it.",
     "Agent name": "Give this configuration a name you’ll recognize in MONA.",
@@ -14,7 +17,7 @@ const hints = {
     "Permissions": "Restricted uses only the anomaly and optional MONA MCP. Other modes require local approval in the bridge. Read only allows inspection. Full access can run commands with your account’s privileges.",
     "Working directory": "An existing folder on the bridge machine. Relative paths start at the bridge workspace root. The starting folder does not confine file access. Markdown reports have a separate destination.",
     "Trigger": "Analysis starts when MONA detects a new anomaly.",
-    "Cooldown (seconds)": "Custom Agent skips new episodes on the same device during this interval. Zero disables the wait. Bridge does not enforce cooldown yet.",
+    "Cooldown (seconds)": "Custom Agent or Webhook skips new episodes on the same device during this interval. Zero disables the wait. Bridge does not enforce cooldown yet.",
     "Output": "Save a Markdown file or show the answer in the bridge log. Chat and Both are available for Codex, Claude Code and OpenCode.",
     "Markdown folder": "Reports are saved on the bridge machine. ~ is the home folder of the user running the bridge. Relative paths start in ~/MONA/reports.",
     "Open in chat": "Open the conversation in Codex, Claude Desktop or OpenCode Desktop on the bridge machine. Requires Chat or Both and the desktop app.",

@@ -5,7 +5,6 @@ import {
     CustomAgentIcon, GitHubCopilotIcon, OpenCodeIcon, WebhookIcon,
 } from "../components/AgentIcons";
 import { AgentSettings, type AgentPanel } from "../components/integrations/AgentSettings";
-import { WebhookPreview } from "../components/integrations/SettingsPreview";
 import { trackGlare } from "../components/integrations/trackGlare";
 import { useIntegrationTransition } from "../components/integrations/useIntegrationTransition";
 import "./Integrations.css";
@@ -89,10 +88,8 @@ export default function IntegrationsPage() {
                                 <ArrowLeft size={20} />
                             </button>
                         </header>
-                        {selected.provider === "webhook"
-                            ? <WebhookPreview />
-                            : <AgentSettings ref={panel} key={selected.provider} open={open}
-                                provider={selected.provider} name={selected.name} />}
+                        <AgentSettings ref={panel} key={selected.provider} open={open}
+                                provider={selected.provider} name={selected.name} />
                     </section>
                 )}
             </div>

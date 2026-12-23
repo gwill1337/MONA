@@ -1,4 +1,5 @@
 import { AgentLabel } from "./AgentLabel";
+import { WebhookFields, PayloadPreview } from "./SettingsPreview";
 import { Toggle } from "../Toggle";
 import { ChevronDown } from "lucide-react";
 import { control, field } from "./styles";
@@ -24,7 +25,8 @@ const outputPosition = { chat: "translate-x-0", markdown: "translate-x-full", bo
 export function AgentFields({ permissions, draft, models, hasCatalog, onChange, discover, checking }: Props) {
     const { settings } = draft;
     const provider = providerGroup(draft.provider);
-    const managed = provider !== "custom";
+    const webhook = provider === "webhook";
+    const managed = provider !== "custom" && !webhook;
     const modes = (["restricted", "read-only", "full-access"] as const)
         .filter(mode => provider !== "cursor" || mode !== "restricted")
         .filter(mode => !managed || permissions === null || permissions.includes(mode));
@@ -47,6 +49,7 @@ export function AgentFields({ permissions, draft, models, hasCatalog, onChange, 
                     <AgentLabel htmlFor="agent-enabled" text="Enabled" />
                 </div>
             </div>
+            {webhook ? <WebhookFields draft={draft} edit={edit} /> :
             <div className="grid gap-x-5 gap-y-3 @min-[500px]:grid-cols-2 @min-[720px]:grid-cols-3">
                 {!managed && <>
                     <div className={field}>
@@ -125,7 +128,7 @@ export function AgentFields({ permissions, draft, models, hasCatalog, onChange, 
                     </div>
                 </fieldset>
                 </>}
-            </div>
+            </div>}
             {managed && (
                 <div className="grid gap-x-5 gap-y-3 @min-[720px]:grid-cols-3">
                     <div className={field}>
@@ -160,10 +163,10 @@ export function AgentFields({ permissions, draft, models, hasCatalog, onChange, 
                     )}
                 </div>
             )}
-            <div className={`grid gap-x-5 gap-y-3 @min-[500px]:grid-cols-2 ${!managed || settings.output !== "chat" ? "@min-[720px]:grid-cols-3" : ""}`}>
+            <div className={`grid gap-x-5 gap-y-3 @min-[500px]:grid-cols-2 ${!webhook && (!managed || settings.output !== "chat") ? "@min-[720px]:grid-cols-3" : ""}`}>
                 <div className={field}>
                     <AgentLabel htmlFor="agent-trigger" text="Trigger" />
-                    <input id="agent-trigger" className={`${control} text-neutral-400!`} value="Anomaly detected" readOnly />
+                    <input id="agent-trigger" className={`${control} text-neutral-400!`} value="Anomaly detected" disabled={webhook} readOnly />
                 </div>
                 <div className={field}>
                     <AgentLabel htmlFor="agent-cooldown" text="Cooldown (seconds)" />
@@ -171,7 +174,7 @@ export function AgentFields({ permissions, draft, models, hasCatalog, onChange, 
                         value={Number.isNaN(settings.cooldown_seconds) ? "" : settings.cooldown_seconds}
                         onChange={e => configure({ cooldown_seconds: e.target.valueAsNumber })} />
                 </div>
-                {!managed ? (
+                {webhook ? null : !managed ? (
                     <p className="self-end py-3 text-neutral-400">Reports are saved in MONA automatically.</p>
                 ) : settings.output !== "chat" && (
                     <div className={`${field} @min-[500px]:col-span-2 @min-[720px]:col-span-1`}>
@@ -199,10 +202,11 @@ export function AgentFields({ permissions, draft, models, hasCatalog, onChange, 
                 </div>
             </div>}
             <div className={field}>
-                <AgentLabel htmlFor="agent-prompt" text="Prompt" />
+                <AgentLabel htmlFor="agent-prompt" text={webhook ? "Prompt (optional)" : "Prompt"} />
                 <textarea id="agent-prompt" rows={4} className={`${control} resize-y leading-[1.7] md:[@media(max-height:920px)]:h-16`} value={draft.prompt}
                     placeholder="Instructions for each anomaly" onChange={e => edit({ prompt: e.target.value })} />
             </div>
+            {webhook && <PayloadPreview prompt={draft.prompt} />}
         </>
     );
 }
