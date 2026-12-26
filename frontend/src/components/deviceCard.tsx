@@ -39,16 +39,37 @@ export function DeviceCard({ device, index, onDelete, onSwitchStatus }: DeviceCa
       />
 
       <div className="p-5">
-        <div className="flex items-start justify-between mb-4">
+        <div className="flex items-center gap-3 mb-5">
           <div
-            className={`p-2.5 rounded-xl transition-all duration-200 ${device.is_active
+            className={`shrink-0 p-2.5 rounded-xl transition-all duration-200 ${device.is_active
               ? "bg-cyan-500/10 text-cyan-400 group-hover:bg-cyan-500/20"
               : "bg-slate-800 text-slate-500"
               }`}
           >
             <Server size={22} />
           </div>
-          <div className="flex items-center gap-2">
+          <div className="min-w-0 flex-1">
+            <p
+              className="truncate font-semibold text-white text-base tracking-tight group-hover:text-cyan-50 transition-colors"
+              title={device.name}
+            >
+              {device.name}
+            </p>
+            <div className="flex items-center gap-1.5 mt-1">
+              {device.is_active ? (
+                <Wifi size={14} className="shrink-0 text-emerald-400/70" />
+              ) : (
+                <WifiOff size={14} className="shrink-0 text-slate-600" />
+              )}
+              <span
+                className="truncate text-xs font-mono text-slate-400 group-hover:text-slate-300 transition-colors"
+                title={`${device.ip}:${device.port}`}
+              >
+                {device.ip}:{device.port}
+              </span>
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
             <PulseDot active={device.is_active} />
             <span
               className={`text-xs font-medium ${device.is_active ? "text-emerald-400" : "text-slate-500"
@@ -59,22 +80,7 @@ export function DeviceCard({ device, index, onDelete, onSwitchStatus }: DeviceCa
           </div>
         </div>
 
-        <p className="font-semibold text-white text-base tracking-tight mb-1 group-hover:text-cyan-50 transition-colors">
-          {device.name}
-        </p>
-
-        <div className="flex items-center gap-1.5 mb-4">
-          {device.is_active ? (
-            <span className="text-emerald-400/70"><Wifi size={14} /></span>
-          ) : (
-            <span className="text-slate-600"><WifiOff size={14} /></span>
-          )}
-          <span className="text-xs font-mono text-slate-400 group-hover:text-slate-300 transition-colors">
-            {device.ip}:{device.port}
-          </span>
-        </div>
-
-        <div className="flex items-center justify-between pt-3 border-t border-slate-700/40">
+        <div className="flex items-center justify-between pt-3.5 border-t border-slate-700/40">
           <div className="flex items-center gap-1.5 text-slate-500 group-hover:text-white transition-colors">
             <Activity size={16} />
             <span className="text-xs">View dashboard</span>

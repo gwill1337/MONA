@@ -1,16 +1,16 @@
-import type { Device } from "../pages/DeviceAdmin";
+interface StatsBarProps {
+  total: number;
+  active: number;
+  inactive: number;
+}
 
-export function StatsBar({ devices }: { devices: Device[] }) {
-  const total = devices.length;
-  const online = devices.filter((d) => d.is_active).length;
-  const offline = total - online;
-
+export function StatsBar({ total, active, inactive }: StatsBarProps) {
   return (
     <div className="grid grid-cols-3 gap-4 mb-8">
       {[
         { label: "Total", value: total, color: "text-white" },
-        { label: "Online", value: online, color: "text-emerald-400" },
-        { label: "Offline", value: offline, color: "text-slate-500" },
+        { label: "Online", value: active, color: "text-emerald-400" },
+        { label: "Offline", value: inactive, color: "text-slate-500" },
       ].map((s) => (
         <div
           key={s.label}
