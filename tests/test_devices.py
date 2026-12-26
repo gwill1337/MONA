@@ -1,11 +1,73 @@
-from mona_core.db import  Device
 from sqlalchemy.orm import Session
+
+from mona_core.db import Device
+
 
 class TestDevices:
     def test_get_device_empty(self, client, mock_user_auth):
         resp = client.get("/api/v1/devices")
         assert resp.status_code == 200
         assert resp.json() == []
+        assert client.get("/api/v1/devices?include_meta=true").json() == {
+            "items": [],
+            "total": 0,
+            "filtered_total": 0,
+            "active": 0,
+            "inactive": 0,
+        }
+
+    def test_devices_beyond_default_page(self, client, db_session, mock_user_auth):
+        db_session.add_all(
+            Device(name=f"node-{i}", ip=f"10.0.0.{i}", is_active=i % 2 == 1)
+            for i in range(1, 102)
+        )
+        db_session.commit()
+
+        listed = client.get("/api/v1/devices").json()
+        assert len(listed) == 100
+        assert listed[-1]["name"] == "node-100"
+        page = client.get("/api/v1/devices?include_meta=true&limit=24&offset=96").json()
+        assert [d["name"] for d in page["items"]] == [f"node-{i}" for i in range(97, 102)]
+        assert page["total"] == page["filtered_total"] == 101
+        assert page["active"] == 51
+        assert page["inactive"] == 50
+        assert client.get("/api/v1/devices?limit=1000&offset=100").json() == page["items"][-1:]
+
+    def test_search_and_status_before_pagination(self, client, make_device, mock_user_auth):
+        make_device(name="other", is_active=False)
+        make_device(name="Server-A")
+        make_device(name="server-b", is_active=False)
+        make_device(name="db-SERVER", is_active=False)
+
+        params = dict(include_meta=True, search=" SeRvEr ", is_active=False, limit=1, offset=1)
+        page = client.get("/api/v1/devices", params=params).json()
+        assert [d["name"] for d in page["items"]] == ["db-SERVER"]
+        assert page["filtered_total"] == 2
+        assert page["total"] == 4
+        assert page["active"] == 1
+        assert page["inactive"] == 3
+
+        params["offset"] = 2
+        page = client.get("/api/v1/devices", params=params).json()
+        assert page["items"] == []
+        assert page["filtered_total"] == 2
+
+    def test_ip_and_literal_search(self, client, make_device, mock_user_auth):
+        make_device(name="web_01", ip="10.12.3.45")
+        make_device(name="web-01", ip="10.12.3.46", is_active=False)
+        make_device(name="web02", ip="10.0.0.1")
+
+        for params in ({"search": "12.3.", "is_active": True}, {"search": "web_"}):
+            items = client.get("/api/v1/devices", params=params).json()
+            assert [d["name"] for d in items] == ["web_01"]
+        page = client.get("/api/v1/devices?include_meta=true&search=%25").json()
+        assert page["items"] == []
+        assert page["filtered_total"] == 0
+        assert page["total"] == 3
+
+    def test_invalid_device_page(self, client, mock_user_auth):
+        for params in ({"limit": -1}, {"limit": 0}, {"limit": 1001}, {"offset": -1}):
+            assert client.get("/api/v1/devices", params=params).status_code == 422
 
     def test_create_device(self, client, mock_admin_auth):
         payload = {"ip": "192.168.1.10", "name": "office-pc-1", "is_active": True}
