@@ -6,6 +6,7 @@ import {
 } from "../components/AgentIcons";
 import { AgentSettings, type AgentPanel } from "../components/integrations/AgentSettings";
 import { trackGlare } from "../components/integrations/trackGlare";
+import { AgentSetup } from "../components/integrations/AgentSetup";
 import { useIntegrationTransition } from "../components/integrations/useIntegrationTransition";
 import "./Integrations.css";
 
@@ -41,8 +42,12 @@ export default function IntegrationsPage() {
                     role="group"
                     aria-label="Integrations"
                     inert={open}
-                    className="[&:not([inert])]:z-[1] col-start-1 row-start-1 mt-[clamp(1.5rem,14dvh,14rem)] max-md:mt-[6dvh] mx-auto grid w-full grid-cols-[minmax(0,255px)] justify-center gap-4 @min-[336px]:grid-cols-[repeat(2,minmax(0,255px))] @min-[760px]:grid-cols-4 @min-[760px]:w-[91%] @min-[960px]:gap-x-[4.55cqw] @min-[960px]:gap-y-[1.46cqw]"
+                    className="[&:not([inert])]:z-[1] col-start-1 row-start-1 mt-7 mx-auto grid w-full grid-cols-[minmax(0,255px)] justify-center gap-4 @min-[336px]:grid-cols-[repeat(2,minmax(0,255px))] @min-[760px]:grid-cols-4 @min-[760px]:w-[91%] @min-[960px]:gap-x-[4.55cqw] @min-[960px]:gap-y-[1.46cqw]"
                 >
+                    <div className={`col-span-full mx-auto w-fit max-w-full mb-[clamp(1rem,8dvh,7rem)] space-y-1 rounded-2xl border border-white/10 bg-white/4 px-4 py-4 backdrop-blur-xl @min-[760px]:px-6 text-start text-[clamp(.875rem,.85cqw,1rem)] leading-relaxed text-zinc-400 transition-opacity duration-300 motion-reduce:transition-none ${open ? "opacity-0" : "opacity-100"}`}>
+                        <p className="text-[clamp(.9375rem,.95cqw,1.125rem)] text-zinc-200">Connect AI agents to automatically investigate anomalies, identify potential causes, and suggest solutions.</p>
+                        <p>MONA Bridge connects locally installed agents to your MONA instance and runs them whenever a new anomaly is detected. Webhooks and Custom Agents work directly over HTTP and do not require Bridge.</p>
+                    </div>
                     {integrations.map((item) => (
                         <button
                             key={item.name}
@@ -83,11 +88,12 @@ export default function IntegrationsPage() {
                                 aria-label="Back to integrations"
                                 title="Back to integrations (Esc)"
                                 onClick={goBack}
-                                className="ml-auto grid size-11 shrink-0 cursor-pointer place-items-center rounded-full bg-white/5 hover:bg-white/15"
+                                className="ml-auto grid size-11 shrink-0 cursor-pointer place-items-center rounded-full bg-white/5 transition-colors duration-300 hover:bg-white/15"
                             >
                                 <ArrowLeft size={20} />
                             </button>
                         </header>
+                        <AgentSetup key={`setup-${selected.provider}-${open}`} provider={selected.provider} />
                         <AgentSettings ref={panel} key={selected.provider} open={open}
                                 provider={selected.provider} name={selected.name} />
                     </section>
