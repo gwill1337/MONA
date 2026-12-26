@@ -250,13 +250,13 @@ export default function Dashboard() {
   return (
     <div className="min-h-screen bg-black text-white font-sans flex flex-col md:flex-row relative">
 
-      <main className="flex-1 px-6 py-8 w-full">
-        <div className="max-w-7xl mx-auto mt-5">
+      <main className="min-w-0 flex-1 px-4 sm:px-6 py-8 w-full">
+        <div className="@container max-w-7xl mx-auto mt-5">
           {/* ── Top bar ── */}
-          <header ref={headerRef} className="flex flex-wrap items-center gap-3 mb-8">
+          <header ref={headerRef} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 mb-8 @min-[400px]:gap-3 @min-[940px]:grid-cols-[auto_auto_minmax(0,1fr)_auto]">
 
-            <div className="flex items-center gap-2 mr-2">
-              <Activity size={17} color="white" />
+            <div className="flex items-center gap-2 @min-[400px]:mr-2">
+              <Activity size={17} className="hidden @min-[330px]:block" />
               <h1 className="text-base font-bold tracking-tight text-white">Monitoring</h1>
             </div>
 
@@ -275,21 +275,22 @@ export default function Dashboard() {
                 setCustomRange(newCustom || null);
               }} />
 
-            <div className="flex-1" />
-
-            {!error && (showSkeleton || (loading && data)) && <span role="status" className="text-xs text-slate-400">Loading measurements…</span>}
-            {lastFetched && (
-              <span className="hidden md:flex items-center gap-1.5 text-xs text-slate-500">
-                <Clock size={12} />
-                {lastFetched.toLocaleTimeString()}
-              </span>
-            )}
-            <button
-              onClick={() => { fetchDevices(); fetchAll(); }}
-              className="p-2 rounded-xl border border-slate-700/60 bg-slate-900/60 text-slate-400 hover:text-white hover:border-slate-600 transition-all"
-            >
-              <RefreshCw size={14} />
-            </button>
+            <div className="flex items-center gap-3">
+              {!error && (showSkeleton || (loading && data)) && <span role="status" className="sr-only">Loading measurements…</span>}
+              {lastFetched && (
+                <span className="hidden @min-[540px]:flex items-center gap-1.5 text-xs text-slate-500">
+                  <Clock size={12} />
+                  {lastFetched.toLocaleTimeString()}
+                </span>
+              )}
+              <button
+                aria-label="Reload measurements"
+                onClick={() => { fetchDevices(); fetchAll(); }}
+                className="cursor-pointer p-2 rounded-xl border border-slate-700/60 bg-slate-900/60 text-slate-400 hover:text-white hover:border-slate-600 transition-colors duration-300"
+              >
+                <RefreshCw size={14} className={loading ? "motion-safe:animate-spin" : ""} />
+              </button>
+            </div>
           </header>
 
           {/* ── Stats ── */}

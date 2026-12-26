@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 const PERIODS = [
   { label: "1h", value: 1 },
@@ -19,59 +19,84 @@ export function PeriodSelector({ value, customRange, onChange }: PeriodSelectorP
   const [startDate, setStartDate] = useState(customRange?.start || "");
   const [endDate, setEndDate] = useState(customRange?.end || "");
 
-  const handleApplyCustom = () => {
-    if (startDate && endDate) {
-      const fixedEndDate = endDate.length === 16 ? `${endDate}:59` : endDate;
-      onChange(-1, {
-        start: new Date(startDate).toISOString(),
-        end: new Date(fixedEndDate).toISOString()
-      });
+  const selector = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panelId = useId();
+
+  useEffect(() => {
+    if (!showCustom) return;
+    function dismiss(event: Event) {
+      if (!selector.current?.contains(event.target as Node)) setShowCustom(false);
     }
-  };
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("focusin", dismiss);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("focusin", dismiss);
+    };
+  }, [showCustom]);
+
+  function closePanel() {
+    setShowCustom(false);
+    trigger.current?.focus();
+  }
+
+  function applyRange() {
+    const end = endDate.length === 16 ? endDate + ":59" : endDate;
+    onChange(-1, {
+      start: new Date(startDate).toISOString(),
+      end: new Date(end).toISOString(),
+    });
+    closePanel();
+  }
+
+  const button = "flex-1 cursor-pointer whitespace-nowrap rounded-lg px-1 py-1.5 text-xs font-medium transition-colors duration-300 @min-[360px]:px-3 aria-pressed:bg-slate-700 aria-pressed:text-white text-slate-500 hover:text-slate-300";
+  const input = "min-w-0 w-full rounded-lg border border-slate-700 bg-black/50 px-2 py-2 text-slate-200 scheme-dark transition-colors duration-300 focus:border-slate-400 focus:outline-none";
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <div className="inline-flex items-center gap-1 p-1 bg-gray-400/15 rounded-xl border border-slate-700/40">
-        {PERIODS.map((p) => (
-          <button
-            key={p.value}
-            onClick={() => { onChange(p.value), setShowCustom(false) }}
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${value === p.value && !showCustom && value !== -1 ? "bg-slate-700 text-white" : "text-slate-500 hover:text-slate-300"}`}
-          >
+    <div className="order-last col-span-full flex min-w-0 flex-wrap items-center gap-2 @min-[940px]:order-none @min-[940px]:col-span-1">
+      <div
+        ref={selector}
+        className="relative flex w-full min-w-0 items-center gap-1 rounded-xl border border-slate-700/40 bg-gray-400/15 p-1 @min-[540px]:w-auto"
+        onKeyDown={event => {
+          if (showCustom && event.key === "Escape") closePanel();
+        }}
+      >
+        {PERIODS.map(p => (
+          <button key={p.value} className={button} aria-pressed={value === p.value && !showCustom}
+            onClick={() => { onChange(p.value); setShowCustom(false); }}>
             {p.label}
           </button>
         ))}
         <button
-          onClick={() => setShowCustom(!showCustom)}
-          className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${showCustom || value === -1 ? "bg-slate-700 text-white" : "text-slate-500 hover:text-slate-300"}`}
+          ref={trigger}
+          aria-controls={panelId}
+          aria-expanded={showCustom}
+          aria-pressed={value === -1}
+          onClick={() => setShowCustom(open => !open)}
+          className={button + " aria-expanded:bg-slate-700 aria-expanded:text-white"}
         >
           From/To
         </button>
-
-        {showCustom && (
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <input
-              type="datetime-local"
-              value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
-              className="bg-black/50 text-slate-300 px-2 py-1 rounded border border-slate-700 focus:outline-none font-mono"
-            />
-            <span className="text-slate-500">—</span>
-            <input
-              type="datetime-local"
-              value={endDate}
-              onChange={(e) => setEndDate(e.target.value)}
-              className="bg-black/50 text-slate-300 px-2 py-1 rounded border border-slate-700 focus:outline-none font-mono"
-            />
-            <button
-              onClick={handleApplyCustom}
-              className="bg-white hover:bg-gray-300 text-black px-3 py-1 rounded font-semibold transition-all cursor-pointer"
-            >
-              OK
-            </button>
-          </div>
-        )}
-
+        <form
+          id={panelId}
+          aria-label="Custom date range"
+          inert={!showCustom}
+          onSubmit={event => { event.preventDefault(); applyRange(); }}
+          className={`absolute top-full right-0 z-50 mt-2 grid w-full gap-3 rounded-xl border border-slate-700/60 bg-gray-950/95 p-4 text-sm text-slate-400 shadow-2xl shadow-black/70 backdrop-blur-xl transition-[opacity,translate] duration-300 motion-reduce:transition-none ${showCustom ? "translate-y-0 opacity-100" : "pointer-events-none -translate-y-2 opacity-0"}`}
+        >
+          <label className="grid min-w-0 gap-1.5 @min-[540px]:grid-cols-[3rem_1fr] @min-[540px]:items-center">
+            From
+            <input type="datetime-local" required value={startDate} onChange={e => setStartDate(e.target.value)} className={input} />
+          </label>
+          <label className="grid min-w-0 gap-1.5 @min-[540px]:grid-cols-[3rem_1fr] @min-[540px]:items-center">
+            To
+            <input type="datetime-local" required min={startDate} value={endDate} onChange={e => setEndDate(e.target.value)} className={input} />
+          </label>
+          <button type="submit" className="cursor-pointer rounded-lg bg-white px-5 py-2 font-semibold text-black transition-colors duration-300 hover:bg-gray-300 @min-[540px]:justify-self-end">
+            Apply
+          </button>
+        </form>
       </div>
       <span className="text-xs text-slate-400">
         Time zone: {Intl.DateTimeFormat().resolvedOptions().timeZone}

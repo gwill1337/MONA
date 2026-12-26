@@ -40,21 +40,21 @@ export function DeviceSelector({ devices, selected, onChange, deviceColorMap }: 
     : `${selected.length} devices`;
 
   return (
-    <div ref={ref} className="relative" onKeyDown={e => {
+    <div ref={ref} className="relative w-fit min-w-0 max-w-full" onKeyDown={e => {
       if (open && e.key === "Escape") { setOpen(false); trigger.current?.focus(); }
     }}>
       <button
         ref={trigger} aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-700/60 bg-gray-400/15 text-sm text-slate-200 hover:border-slate-600 transition-all"
+        className="flex max-w-full items-center gap-2 px-3 py-2 rounded-xl border border-slate-700/60 bg-gray-400/15 text-sm text-slate-200 hover:border-slate-600 transition-colors duration-300"
       >
         <Server size={14} className="text-white shrink-0" />
         <span className="max-w-40 truncate">{label}</span>
-        <ChevronDown size={13} className={`text-slate-400 transition-transform shrink-0 ${open ? "rotate-180" : ""}`} />
+        <ChevronDown size={13} className={`text-slate-400 transition-transform duration-300 shrink-0 ${open ? "rotate-180" : ""}`} />
       </button>
 
       {open && (
-        <div className="absolute top-full left-0 mt-2 z-50 w-64 max-w-[80vw] max-h-[50dvh] flex flex-col rounded-2xl border border-slate-700/60 bg-gray-950 shadow-2xl shadow-black/70 overflow-hidden p-2">
+        <div className="absolute top-full -left-20 @min-[400px]:left-0 mt-2 z-50 w-64 max-w-[calc(100cqw-3rem)] max-h-[50dvh] flex flex-col rounded-2xl border border-slate-700/60 bg-gray-950 shadow-2xl shadow-black/70 overflow-hidden p-2">
           <div className="shrink-0">
             <input type="search" aria-label="Search devices" placeholder="Search devices" value={search}
               onChange={e => setSearch(e.target.value)} className="w-full rounded-lg bg-slate-900 px-3 py-2 text-sm mb-2 outline-0" />
