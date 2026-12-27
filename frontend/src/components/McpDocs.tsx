@@ -9,7 +9,7 @@ import {
     Tabs,
 } from "./docs/ui";
 
-// Public URL of the MONA MCP server (SSE endpoint). Change it to match your deployment.
+// The MCP client connects directly from the MONA host.
 const MCP_SERVER_URL = "http://localhost:30082/sse";
 const KEY_PLACEHOLDER = "mona_api_YOUR_KEY";
 
@@ -115,6 +115,11 @@ MONA_AUTH = "Bearer ${key}"`;
                 {/* Server info */}
                 <div className="flex flex-col gap-3">
                     <CodeBlock lang="url" title="Server URL (SSE)" code={MCP_SERVER_URL} />
+                    <P>
+                        These examples run on the computer hosting MONA. On another
+                        device, <Code>localhost</Code> points to that device. Sharing
+                        the web UI over the LAN does not expose the MCP server.
+                    </P>
                     <P>
                         Authentication: <Code>Authorization: Bearer {"<your key>"}</Code>{" "}
                         header.

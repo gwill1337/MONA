@@ -186,7 +186,7 @@ const THRESHOLDS = [
 
 export default function Docs() {
   const active = useActiveSection(SECTION_IDS);
-  const host = window.location.hostname || "localhost";
+  const onHost = ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
 
   return (
     <div className="relative flex min-h-screen flex-col bg-black font-sans text-white md:flex-row">
@@ -339,6 +339,24 @@ export default function Docs() {
                           <CodeBlock lang="bash" code={snippets.clone} />
                           <CodeBlock lang="bash" title="Start" code={snippets.composeUp} />
                           <CodeBlock lang="bash" title="Stop" code={snippets.composeDown} />
+                          <H3>Access from another device</H3>
+                          <P>
+                            By default only the MONA host can open the UI. For HTTPS on
+                            your network, set <Code>APP_MODE=internal</Code> and set{" "}
+                            <Code>APP_BIND</Code> to the host’s LAN IPv4 address in{" "}
+                            <Code>.env</Code>. Run the start command again. Export the
+                            public root from Caddy, verify its fingerprint and trust it
+                            on each device before opening the HTTPS address.
+                          </P>
+                          <CodeBlock lang="bash" title="Export the public root on the MONA host"
+                            code="docker compose -p mona-prod --env-file .env -f docker-compose.prod.yml cp react:/data/caddy/pki/authorities/local/root.crt ./mona-root.crt" />
+                          <Callout kind="warn" title="LAN HTTP is unencrypted">
+                            Use <Code>APP_MODE=lan</Code> only for brief tests on a trusted
+                            network. Anyone who can observe the traffic can read credentials
+                            and session cookies. To return to local access, remove{" "}
+                            <Code>APP_BIND</Code>, set <Code>APP_MODE=local</Code> and restart
+                            with the start command.
+                          </Callout>
                           <Callout title="No Grafana in Compose">
                             Compose has no Grafana, Loki, Alertmanager or cluster
                             Prometheus. Device monitoring and anomaly detection
@@ -604,8 +622,10 @@ export default function Docs() {
                 <P>
                   Copy the <Code>dynamic-exporters</Code> job from{" "}
                   <Code>prometheus/prometheus.yml</Code> to your Prometheus
-                  configuration. Point discovery at{" "}
-                  <Code>http://&lt;mona-host&gt;:30080/api/prometheus/targets</Code>.
+                  configuration. From the MONA host use{" "}
+                  <Code>http://127.0.0.1:30080/api/prometheus/targets</Code>.
+                  A remote scraper needs a private connection to this endpoint.
+                  The web UI does not expose it.
                   Keep <Code>physical_pc=&quot;true&quot;</Code> and use the registered
                   device name as the <Code>job</Code> label.
                 </P>
@@ -629,7 +649,7 @@ export default function Docs() {
               <Section
                 id="links"
                 title="Links and ports"
-                lead="Addresses use the host you opened this page from. Ports are the defaults from the Helm chart and the Compose file."
+                lead="Web links use your current address. Other services use their default ports on the MONA host. Open those addresses on that computer."
               >
                 <TableWrap minWidth="min-w-[640px]">
                   <thead>
@@ -642,7 +662,9 @@ export default function Docs() {
                   </thead>
                   <tbody>
                     {LINKS.map((l) => {
-                      const label = `${host}:${l.port}${l.path === "/" ? "" : l.path}`;
+                      const web = l.port === 30081;
+                      const url = new URL(l.path, web ? window.location.origin : `http://localhost:${l.port}`);
+                      const label = <span className="font-mono text-[13px]">{url.href}</span>;
                       return (
                         <tr key={l.name}>
                           <RowTh>
@@ -654,9 +676,7 @@ export default function Docs() {
                             )}
                           </RowTh>
                           <Td>
-                            <A href={`http://${label}`}>
-                              <span className="font-mono text-[13px]">{label}</span>
-                            </A>
+                            {web || onHost ? <A href={url.href}>{label}</A> : label}
                           </Td>
                           <Td>
                             <Availability yes={l.terraform} />

@@ -222,7 +222,7 @@ export function AgentSettings({ ref, provider, name, open }: Props) {
                     <div className={field}>
                         <AgentLabel htmlFor="agent-poll" text="Long poll URL" />
                         <input id="agent-poll" readOnly className={`${control} font-mono text-xs`} onFocus={e => e.target.select()}
-                            value={API + API_VERSION + path + "/poll"} />
+                            value={new URL(API + API_VERSION + path + "/poll", window.location.origin).href} />
                     </div>
                 )}
                 {error && <p role="alert" className="text-red-300">{error}</p>}
