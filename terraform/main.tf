@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.0.0"
+  required_version = ">= 1.2.0"
   required_providers {
     kind = {
       source  = "tehcyx/kind"
@@ -24,6 +24,15 @@ terraform {
 
 provider "kind" {}
 
+locals {
+  internal_https  = var.app_mode == "internal"
+  https_node_port = 30443
+  web_ports = merge(
+    { "30081" = var.app_port },
+    local.internal_https ? { (tostring(local.https_node_port)) = var.https_port } : {}
+  )
+}
+
 provider "helm" {
   kubernetes {
     host                   = kind_cluster.mona_cluster.endpoint
@@ -45,35 +54,43 @@ resource "kind_cluster" "mona_cluster" {
   node_image     = "kindest/node:v1.31.0"
   wait_for_ready = true
 
+  lifecycle {
+    precondition {
+      condition     = var.app_mode == "local" ? var.app_bind == "127.0.0.1" : split(".", var.app_bind)[0] != "127"
+      error_message = "Use 127.0.0.1 for local and the host LAN IPv4 for lan or internal."
+    }
+    precondition {
+      condition     = !local.internal_https || var.https_port != var.app_port
+      error_message = "https_port must differ from app_port in internal mode."
+    }
+    precondition {
+      condition     = !local.internal_https || var.secure_cookies != false
+      error_message = "Internal HTTPS requires secure_cookies = null or true."
+    }
+  }
+
   kind_config {
     kind        = "Cluster"
     api_version = "kind.x-k8s.io/v1alpha4"
 
     node {
       role = "control-plane"
-      extra_port_mappings {
-        container_port = 30080
-        host_port      = 30080
+      # The CA lives outside the node and the Terraform state. Only mount its own directory.
+      dynamic "extra_mounts" {
+        for_each = local.internal_https ? [1] : []
+        content {
+          host_path      = abspath(pathexpand("~/.mona/kind/caddy"))
+          container_path = "/var/local/mona-caddy"
+        }
       }
-      extra_port_mappings {
-        container_port = 30081
-        host_port      = 30081
-      }
-      extra_port_mappings {
-        container_port = 30082
-        host_port      = 30082
-      }
-      extra_port_mappings {
-        container_port = 30091
-        host_port      = 30091
-      }
-      extra_port_mappings {
-        container_port = 30300
-        host_port      = 30300
-      }
-      extra_port_mappings {
-        container_port = 30391
-        host_port      = 30391
+      dynamic "extra_port_mappings" {
+        for_each = concat([30080, 30081, 30082, 30091, 30300, 30391], local.internal_https ? [local.https_node_port] : [])
+        iterator = port
+        content {
+          container_port = port.value
+          host_port      = lookup(local.web_ports, tostring(port.value), port.value)
+          listen_address = contains(keys(local.web_ports), tostring(port.value)) ? var.app_bind : "127.0.0.1"
+        }
       }
 
     }
@@ -138,6 +155,16 @@ resource "helm_release" "mona_app" {
   values = [
     file("${path.module}/../mona-chart/values.yaml"),
     yamlencode({
+      web = {
+        mode          = var.app_mode
+        bind          = var.app_bind
+        host          = var.app_host
+        httpPort      = var.app_port
+        httpsPort     = var.https_port
+        httpsNodePort = local.https_node_port
+        nodeName      = "${kind_cluster.mona_cluster.name}-control-plane"
+        secureCookies = var.secure_cookies
+      }
       customAgent = {
         urls        = var.custom_agent_urls
         webhookUrls = var.webhook_urls

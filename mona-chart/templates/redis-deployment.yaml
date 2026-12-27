@@ -16,7 +16,6 @@ spec:
         app: redis-pod
     spec:
       automountServiceAccountToken: {{ .Values.redis.automountServiceAccountToken }}
-      readOnlyRootFilesystem: {{ .Values.redis.containerSecurityContext.readOnlyRootFilesystem }}
       securityContext:
         {{- toYaml .Values.redis.podSecurityContext | nindent 8 }}
       containers:
@@ -24,9 +23,7 @@ spec:
           image: "{{ .Values.images.redis.repository }}:{{ .Values.images.redis.tag }}"
           imagePullPolicy: {{ .Values.images.redis.pullPolicy }}
           securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: ["ALL"]
+            {{- toYaml .Values.redis.containerSecurityContext | nindent 12 }}
           command: ["redis-server", "--appendonly", "yes"]
           volumeMounts:
             - name: redis-data

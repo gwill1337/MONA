@@ -23,6 +23,23 @@ Prometheus and service monitoring resources. Terraform entry points are in
 `terraform/main.tf`. For validation commands see the [workflow](../workflow.md).
 `make all` includes deployment and requires an explicit deployment request.
 
+## Web access
+
+The `react` image serves the SPA and proxies `/api/v1/*` through Caddy.
+Compose selects host bindings from [web-ports.yml](../../docker/web-ports.yml).
+[start.sh](../../docker/caddy/start.sh) validates the mode before loading the
+[Caddyfile](../../docker/caddy/Caddyfile). Only the API and Caddy share the
+`web` network. Uvicorn trusts Caddy's fixed address for the client IP and
+scheme. Keep both IP assignments and `FORWARDED_ALLOW_IPS` in sync.
+
+In Compose, `internal` persists its local CA in `caddy-data`. In kind, the
+same image uses the `fastapi` service upstream and publishes HTTPS via
+NodePort 30443. A prebound PVC and retained local PV map Caddy's `/data`
+to the host directory `~/.mona/kind/caddy` through the control-plane node.
+The HTTP modes use ephemeral storage and publish no TLS port. Development
+uses the Vite proxy. See [web access](../../ConfigurationGuide.md#web-access)
+for client trust and port settings.
+
 ## Anomaly alerts
 
 The device Prometheus scrapes exporters and supplies CPU and RAM to the

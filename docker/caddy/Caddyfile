@@ -1,0 +1,26 @@
+{
+	admin off
+	auto_https disable_redirects
+	skip_install_trust
+	default_sni {$SITE_HOST:localhost}
+}
+
+(mona) {
+	root * /srv
+	route {
+		reverse_proxy /api/v1/* {$API_UPSTREAM:api:8000}
+		@private path /api /api/* /metrics /metrics/* /sse /sse/* /openapi.json /redoc
+		respond @private 404
+		@static path /assets/* *.*
+		file_server @static
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+http://127.0.0.1:2016 {
+	bind 127.0.0.1
+	respond /healthz "ok"
+}
+
+import {$WEB_CONFIG:http}.caddy

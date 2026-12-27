@@ -88,7 +88,9 @@ docker compose -p mona-prod --env-file .env -f docker-compose.prod.yml up -d --b
 
 ## Usage
 
-The links below are available after setup.
+Open [MONA](http://localhost:30081) on the host. The default setup binds the published ports to loopback. The web container runs Caddy and serves both React and `/api/v1`.
+
+For HTTPS from another device, use [Docker Compose](ConfigurationGuide.md#web-access) with `APP_MODE=internal` and `APP_BIND`, or [Terraform with kind](ConfigurationGuide.md#web-access-with-kind) with `app_mode = "internal"` and `app_bind`. Set the bind address to the host’s LAN IPv4. Export and trust the local root before signing in. For a brief test, `lan` allows unencrypted HTTP. Only the web ports are shared. The table lists the default addresses on the MONA host.
 
 | Service | URL | Notes |
 |---|---|---|

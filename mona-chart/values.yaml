@@ -134,6 +134,16 @@ mcp:
     requests: { cpu: "100m", memory: "256Mi" }
     limits: { cpu: "500m", memory: "1Gi" }
 
+web:
+  mode: local
+  bind: "127.0.0.1"
+  host: ""
+  httpPort: 30081
+  httpsPort: 443
+  httpsNodePort: 30443
+  nodeName: mona-control-plane
+  secureCookies: null
+
 react:
   replicas: 1
   automountServiceAccountToken: false
@@ -147,7 +157,7 @@ react:
 
   containerSecurityContext:
     allowPrivilegeEscalation: false
-    readOnlyRootFilesystem: false
+    readOnlyRootFilesystem: true
     capabilities:
       drop:
         - ALL

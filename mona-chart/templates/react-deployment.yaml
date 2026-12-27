@@ -1,3 +1,16 @@
+{{- $web := .Values.web -}}
+{{- $tls := eq $web.mode "internal" -}}
+{{- if $tls }}
+  {{- if eq (toString $web.secureCookies) "false" }}
+    {{- fail "web.secureCookies cannot be false for internal HTTPS" }}
+  {{- end }}
+  {{- if eq (int $web.httpPort) (int $web.httpsPort) }}
+    {{- fail "web.httpsPort must differ from web.httpPort" }}
+  {{- end }}
+  {{- if ne (int .Values.react.replicas) 1 }}
+    {{- fail "The local Caddy CA requires one react replica" }}
+  {{- end }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -5,6 +18,10 @@ metadata:
   namespace: {{ .Release.Namespace }}
 spec:
   replicas: {{ .Values.react.replicas }}
+  {{- if $tls }}
+  strategy:
+    type: Recreate
+  {{- end }}
   selector:
     matchLabels:
       app: {{ .Release.Name }}-react
@@ -20,18 +37,53 @@ spec:
         - name: react
           image: "{{ .Values.images.react.repository }}:{{ .Values.images.react.tag }}"
           imagePullPolicy: {{ .Values.images.react.pullPolicy }}
+          env:
+            - name: API_UPSTREAM
+              value: "fastapi:{{ .Values.fastapi.service.port }}"
+            - name: APP_MODE
+              value: {{ .Values.web.mode | quote }}
+            - name: APP_BIND
+              value: {{ .Values.web.bind | quote }}
+            - name: APP_PORT
+              value: {{ $web.httpPort | quote }}
+            {{- if $tls }}
+            - name: APP_HOST
+              value: {{ $web.host | quote }}
+            - name: HTTPS_PORT
+              value: {{ $web.httpsPort | quote }}
+            {{- end }}
+            {{- if ne .Values.web.secureCookies nil }}
+            - name: SECURE_COOKIES
+              value: {{ .Values.web.secureCookies | quote }}
+            {{- end }}
           ports:
             - containerPort: {{ .Values.react.service.targetPort }}
+            {{- if $tls }}
+            - containerPort: 8443
+            {{- end }}
           livenessProbe:
+            {{- if $tls }}
+            exec:
+              command: ["wget", "-qO-", "http://127.0.0.1:2016/healthz"]
+            {{- else }}
             httpGet:
               path: {{ .Values.react.livenessProbe.httpGet.path }}
               port: {{ .Values.react.service.targetPort }}
+            {{- end }}
             initialDelaySeconds: {{ .Values.react.livenessProbe.initialDelaySeconds }}
             periodSeconds: {{ .Values.react.livenessProbe.periodSeconds }}
           readinessProbe:
             httpGet:
               path: {{ .Values.react.livenessProbe.httpGet.path }}
+              {{- if $tls }}
+              scheme: HTTPS
+              port: 8443
+              httpHeaders:
+                - name: Host
+                  value: {{ default $web.bind $web.host | quote }}
+              {{- else }}
               port: {{ .Values.react.service.targetPort }}
+              {{- end }}
             initialDelaySeconds: {{ .Values.react.livenessProbe.initialDelaySeconds }}
             periodSeconds: {{ .Values.react.livenessProbe.periodSeconds }}
 
@@ -41,21 +93,25 @@ spec:
             - name: tmp
               mountPath: /tmp
 
-            - name: nginx-cache
-              mountPath: /var/cache/nginx
-
-            - name: nginx-run
-              mountPath: /var/run/nginx
+            - name: caddy-data
+              mountPath: /data
+            - name: caddy-config
+              mountPath: /config
           resources:
             {{- toYaml .Values.react.resources | nindent 12 }}
       volumes:
         - name: tmp
           emptyDir: {}
 
-        - name: nginx-cache
+        - name: caddy-data
+          {{- if $tls }}
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}-caddy
+          {{- else }}
           emptyDir: {}
+          {{- end }}
 
-        - name: nginx-run
+        - name: caddy-config
           emptyDir: {}
 
 ---
@@ -68,10 +124,19 @@ metadata:
 spec:
   type: {{ .Values.react.service.type }}
   ports:
-    - port: {{ .Values.react.service.port }}
+    - name: http
+      port: {{ .Values.react.service.port }}
       targetPort: {{ .Values.react.service.targetPort }}
       {{- if eq .Values.react.service.type "NodePort" }}
       nodePort: {{ .Values.react.service.nodePort }}
       {{- end }}
+    {{- if $tls }}
+    - name: https
+      port: 443
+      targetPort: 8443
+      {{- if eq .Values.react.service.type "NodePort" }}
+      nodePort: {{ $web.httpsNodePort }}
+      {{- end }}
+    {{- end }}
   selector:
     app: {{ .Release.Name }}-react

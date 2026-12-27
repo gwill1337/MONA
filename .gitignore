@@ -16,6 +16,7 @@ mona-config
 *.kubeconfig
 
 # Else
+/mona-root.crt
 celerybeat-schedule
 terraform.tfstate.backup
 terraform.tfstate

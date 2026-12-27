@@ -37,6 +37,11 @@ conftest.py
 **/terraform.tfvars*
 **/*.tfvars
 **/.env
+**/.env.*
+**/node_modules/
+frontend/dist/
+.uv-test-cache/
+mona-root.crt
 **/.env.dev
 dev/.env.dev
 

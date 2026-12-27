@@ -7,33 +7,20 @@ COPY frontend/package*.json ./
 RUN npm ci
 
 COPY frontend .
+ARG VITE_API_URL
+ARG VITE_API_VER
 RUN npm run build
 
 
-FROM ghcr.io/nginx/nginx-unprivileged:1.30.8-alpine3.24
+FROM caddy:2.11.9-alpine
 
-USER root
+COPY docker/caddy/ /etc/caddy/
+COPY --from=build /app/dist /srv
+RUN chown -R 10001:10001 /data /config
+USER 10001:10001
 
-RUN apk update \
-    && apk upgrade \
-    && rm -rf /var/cache/apk/*
-
-
-COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
-
-COPY --from=build /app/dist /usr/share/nginx/html
-
-
-# Explicit for Checkov CKV_DOCKER_3
-USER 101
-
-
-EXPOSE 8080
-
-
-# Explicit for Checkov CKV_DOCKER_2
+EXPOSE 8080 8443
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD nginx -t || exit 1
+    CMD wget -qO- http://127.0.0.1:2016/healthz | grep -qx ok || exit 1
 
-
-CMD ["nginx", "-g", "daemon off;"]
+CMD ["sh", "/etc/caddy/start.sh"]

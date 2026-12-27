@@ -1,5 +1,15 @@
 # use this as an example for terraform.tfvars 
 
+# Web access through kind. "local" is host-only. For HTTPS, set app_mode
+# to "internal" and app_bind to the host LAN IPv4, e.g. "192.168.1.100".
+# "lan" uses unencrypted HTTP. Review the plan before replacing a cluster.
+app_mode       = "local"
+app_bind       = "127.0.0.1"
+app_port       = 30081
+https_port     = 443
+app_host       = ""   # optional LAN DNS name, e.g. "mona.home.arpa"
+secure_cookies = null # automatic, true forces Secure, false disables it
+
 # Limiter settings.
 max_attempts = 5
 lockout_seconds = 300

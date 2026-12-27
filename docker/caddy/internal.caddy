@@ -1,0 +1,13 @@
+https://{$SITE_HOST}:8443 {
+	tls internal
+	import mona
+}
+
+http://:8080 {
+	@navigate {
+		method GET HEAD
+		not path /api /api/*
+	}
+	redir @navigate https://{$HTTPS_AUTHORITY}{uri} 308
+	respond 404
+}

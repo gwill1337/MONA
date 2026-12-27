@@ -1,0 +1,40 @@
+{{- if eq .Values.web.mode "internal" }}
+{{- $pv := printf "%s-%s-caddy" .Release.Namespace .Release.Name }}
+# A static local volume binds the claim to the directory mounted by kind.
+# Pin both ends so the default dynamic provisioner cannot supply a fresh CA.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: {{ $pv }}
+spec:
+  capacity:
+    storage: 64Mi
+  accessModes: [ReadWriteOnce]
+  storageClassName: ""
+  persistentVolumeReclaimPolicy: Retain
+  claimRef:
+    namespace: {{ .Release.Namespace }}
+    name: {{ .Release.Name }}-caddy
+  local:
+    path: /var/local/mona-caddy
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values: [{{ required "web.nodeName is required for internal HTTPS" .Values.web.nodeName | quote }}]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Release.Name }}-caddy
+  namespace: {{ .Release.Namespace }}
+spec:
+  storageClassName: ""
+  volumeName: {{ $pv }}
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 64Mi
+{{- end }}

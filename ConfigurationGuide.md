@@ -103,6 +103,50 @@ EXPORTERS=pc-home:10.0.0.10,pc-test:10.0.0.8:9543
 docker compose -p mona-prod --env-file .env -f docker-compose.prod.yml up -d --build
 ```
 
+## Web access
+
+Caddy serves the React app and forwards `/api/v1/*` to FastAPI on the container network. Use the same address for the UI and API. No public domain, DNS provider or router port forwarding is required.
+
+| Compose mode | Settings in `.env` | Address to open |
+| --- | --- | --- |
+| Host only (default) | `APP_MODE=local`, leave `APP_BIND` unset | `http://localhost:30081` |
+| LAN test | `APP_MODE=lan`, `APP_BIND=192.168.1.100` | `http://192.168.1.100:30081` |
+| LAN HTTPS | `APP_MODE=internal`, `APP_BIND=192.168.1.100` | `https://192.168.1.100` after installing the root |
+
+Replace the example IP with the IPv4 address of the **host running MONA**. Reserve it in DHCP if possible. Allow the web ports only from the intended subnet in the host firewall. In either LAN mode use the selected IP on the host too. Other published services stay on loopback.
+
+**HTTP risk.** A network observer can read passwords, session cookies and API responses sent over LAN HTTP. Use HTTPS for normal access. Sign out before changing modes and clear old site cookies if moving between HTTP and HTTPS on the same IP.
+
+After the initial build, switch modes by editing `.env` and running the following from the repository root. Compose recreates the affected containers. A simple restart does not reload the environment.
+
+```sh
+docker compose -p mona-prod --env-file .env -f docker-compose.prod.yml up -d --no-build
+```
+
+To return to host-only access, set `APP_MODE=local`, remove `APP_BIND` and `APP_HOST` and run the same command. Use the same Compose project name throughout.
+
+### Trust the local HTTPS certificate
+
+1. Start in `internal` mode. Wait for the web container to become healthy. Export only the public root on the MONA host.
+
+   ```sh
+   docker compose -p mona-prod --env-file .env -f docker-compose.prod.yml cp react:/data/caddy/pki/authorities/local/root.crt ./mona-root.crt
+   openssl x509 -in mona-root.crt -noout -fingerprint -sha256
+   ```
+
+2. Transfer the file through a trusted channel. Compare the certificate's SHA-256 fingerprint on the client with the value on the host before trusting it. For Windows without OpenSSL, compare file hashes on both devices using `Get-FileHash .\mona-root.crt -Algorithm SHA256`. A file hash and an X.509 fingerprint use different inputs. Compare like with like.
+3. Install the certificate only on devices you control. On Windows use the current user's **Trusted Root Certification Authorities** store. On macOS import it in Keychain Access and enable SSL trust. On Android choose **Install a CA certificate** under security settings. On iOS or iPadOS install the profile, then [enable full trust](https://support.apple.com/en-us/102390). Browser and CLI trust stores can differ. To revoke trust remove this specific root or profile from each store.
+4. Open the HTTPS address from the table. Caddy renews the site certificate. Its private CA keys stay in the project's `caddy-data` volume. Protect it like a secret. A new project or deletion of this volume creates a different CA and requires repeating the trust steps. Avoid `down -v`, which also deletes application data.
+
+### Options and troubleshooting
+
+- `APP_PORT` defaults to 30081. In `internal` this port redirects browser navigation to HTTPS and refuses API calls. `HTTPS_PORT` defaults to 443. If occupied, use a different free port such as 9443 and include it in the URL. Only `internal` publishes it.
+- For a local DNS name set `APP_HOST=mona.home.arpa` in `internal`, make it resolve to `APP_BIND` on each client and open that name. If the address changes, update the bind and DNS, recreate the containers and verify the certificate matches the URL. Check DNS, trust and the selected port before retrying. Never bypass a certificate warning.
+- Leave `SECURE_COOKIES` unset for automatic selection. The session cookie stays Secure on `localhost` and HTTPS. Only LAN HTTP relaxes it. Forcing `true` prevents a browser from keeping the session on a LAN HTTP address. Explicit `false` disables Secure and is rejected in `internal`. On the host, prefer the literal name `localhost` for HTTP login.
+- If Docker reports a network overlap, set `WEB_SUBNET_PREFIX` to three unused private IPv4 octets for the dedicated /29 proxy network. Its default is `172.29.247`. The API trusts forwarded headers from the Caddy address only.
+- The Docker build excludes local frontend environment files. To target a separate API deliberately, pass `VITE_API_URL` and optionally `VITE_API_VER` as Docker build arguments. Keep all secrets out of frontend variables. For local Vite development unset any stale API override. Vite proxies to `127.0.0.1:30080` on the host and `api:8000` in dev Compose.
+- For Bridge on the host keep using `http://localhost:30080`. Remote Bridge requires HTTPS and trust in the Caddy root in its HTTP client. Local MCP clients use `http://localhost:30082/sse` with their own API keys. Sharing the web UI does not publish MCP, Swagger, Prometheus or target discovery.
+
 ---
 
 # Full configuration
@@ -110,6 +154,31 @@ docker compose -p mona-prod --env-file .env -f docker-compose.prod.yml up -d --b
 MONA v2 runs the hybrid detector automatically. Remove the v1 window, minimum point, contamination and score threshold settings. Run the Alembic upgrade before starting v2 workers. Saved v1 models are archived. See [detection and training](README.md#how-anomaly-detection-works).
 
 ## Configuration `terraform.tfvars`
+
+### Web access with kind
+
+Use Terraform 1.2 or later. The default is `local` on `127.0.0.1:30081`. For a temporary LAN HTTP test set `app_mode = "lan"` with the host LAN IPv4. For local HTTPS, edit these settings in `terraform/terraform.tfvars`.
+
+```hcl
+app_mode       = "internal"
+app_bind       = "192.168.1.100"
+app_host       = "" # or a local DNS name that resolves to app_bind
+app_port       = 30081
+https_port     = 443
+secure_cookies = null
+```
+
+**Before applying**, replace the example IP and back up the database. Review `terraform -chdir=terraform plan` from the repository root. Changing port mappings or mounts can replace the cluster, including the built-in PostgreSQL data in `emptyDir`. The automatic deployment commands skip the approval prompt.
+
+kind maps the selected HTTPS port to NodePort 30443. Other services stay on loopback. Docker must have access to the host directory `~/.mona/kind/caddy` under the account running Terraform. It holds private CA keys. Restrict access and protect backups. Reusing this directory preserves trust across Pod and cluster replacements. Deleting it or switching accounts can require trusting a new CA. The Compose and kind installations have separate roots.
+
+After deployment, use the kubeconfig for the MONA cluster. From the host, export the public root only.
+
+```sh
+kubectl -n mona exec deployment/mona-react -- cat /data/caddy/pki/authorities/local/root.crt > mona-root.crt
+```
+
+In Windows PowerShell use `kubectl -n mona exec deployment/mona-react -- cat /data/caddy/pki/authorities/local/root.crt | Set-Content -Encoding ascii mona-root.crt`. Follow the [fingerprint and trust steps](#trust-the-local-https-certificate) and open `https://192.168.1.100` or the configured DNS name. Include the port if it differs from 443.
 
 ### Limiter settings
 
@@ -236,7 +305,9 @@ By default, MONA uses the built-in Postgres, Redis and Prometheus. To use extern
 
 With an external Prometheus, add `--scale prometheus=0` to the production Compose `up` command to skip the bundled container.
 
-For either deployment, use the Prometheus base URL reachable from MONA. To collect devices registered in MONA, copy the `dynamic-exporters` job from `prometheus/prometheus.yml` into the external Prometheus configuration and set its discovery URL to `http://<mona-host>:30080/api/prometheus/targets`. Prometheus must be able to reach that URL and the device exporters. Keep the `physical_pc="true"` label for MONA's CPU and RAM queries.
+For either deployment, use a Prometheus base URL reachable from MONA. Copy the `dynamic-exporters` job from `prometheus/prometheus.yml` into the external Prometheus configuration. Keep the `physical_pc="true"` label for MONA's CPU and RAM queries.
+
+**Upgrading an external scraper.** Direct API port 30080 now binds to loopback. A Prometheus process on the host can use `http://127.0.0.1:30080/api/prometheus/targets`. A scraper on the Compose backend network can use `http://api:8000/api/prometheus/targets`. For another machine use a private tunnel or a separate restricted proxy that allows only this discovery path from the scraper. It returns device addresses without authentication. Verify that Prometheus can still reach the exporters.
 
 ### Usernames and passwords
 
@@ -251,7 +322,7 @@ USER_PASSWORDS=
 
 ### CORS
 
-The list of addresses that are allowed to send requests to the API from a browser. Put the address of your frontend here.
+Allowed browser origins for a separately hosted API. The built-in same-origin proxy requires no CORS changes when switching modes.
 
 ```env
 CORS_ORIGINS=["http://localhost:30081"]
