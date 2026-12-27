@@ -1,6 +1,58 @@
 import pytest
+from pydantic import ValidationError
 
+from mona_core.config import Settings, settings
 from mona_core.db import Users
+
+
+@pytest.mark.parametrize(
+    "mode, override, scheme, secure",
+    [
+        ("local", None, "http", True),
+        ("lan", None, "http", False),
+        ("lan", None, "https", True),
+        ("internal", None, "https", True),
+        ("internal", None, "http", True),
+        ("lan", True, "http", True),
+        ("local", False, "http", False),
+    ],
+)
+def test_session_cookie(client, make_user, mock_redis, monkeypatch, mode, override, scheme, secure):
+    monkeypatch.setattr(settings, "app_mode", mode)
+    monkeypatch.setattr(settings, "secure_cookies", override)
+    make_user()
+    url = f"{scheme}://testserver/api/v1/auth"
+    response = client.post(
+        f"{url}/login",
+        json={"username": "testuser", "password": "testpass123"},
+        headers={"X-Forwarded-Proto": "http" if scheme == "https" else "https"},
+    )
+    cookie = response.headers["set-cookie"].lower()
+    assert ("; secure" in cookie) is secure
+    assert "httponly" in cookie and "samesite=lax" in cookie
+    if secure and scheme == "http":
+        # Like Bridge, HTTPX needs an explicit cookie for local HTTP.
+        assert client.get(f"{url}/me").status_code == 401
+        client.headers["cookie"] = f"user_session={response.cookies['user_session']}"
+    assert client.get(f"{url}/me").status_code == 200
+    logout = client.post(f"{url}/logout")
+    assert logout.status_code == 200
+    assert ("; secure" in logout.headers["set-cookie"].lower()) is secure
+    assert client.get(f"{url}/me").status_code == 401
+
+
+def test_invalid_web_settings():
+    with pytest.raises(ValidationError):
+        Settings(app_mode="internal", secure_cookies=False)
+    with pytest.raises(ValidationError):
+        Settings(app_mode="unknown")
+
+
+def test_login_validation_does_not_echo_password(client):
+    response = client.post("/api/v1/auth/login", json={"password": "private-value"})
+    assert response.status_code == 422
+    assert "private-value" not in response.text
+
 
 class TestAuth:
     def test_valid_login(self, client, db_session, mock_redis):
