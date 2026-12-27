@@ -71,7 +71,7 @@ async def listen(app: FastAPI):
             event_id = int(payload)
             if event_id > 0:
                 queue.put_nowait(event_id)
-        except ValueError, asyncio.QueueFull:
+        except (ValueError, asyncio.QueueFull):
             logger.warning("Invalid anomaly notification or dispatch queue full")
 
     conn, disconnected = await subscribe(notify)

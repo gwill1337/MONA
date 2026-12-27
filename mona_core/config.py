@@ -1,5 +1,7 @@
+from typing import Literal, Self
+
 from celery import Celery
-from pydantic import SecretStr, computed_field
+from pydantic import SecretStr, computed_field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from redis.asyncio import from_url
 
@@ -12,6 +14,8 @@ class Settings(BaseSettings):
     cors_origins: list[str] = ["http://localhost:30081", "http://localhost:5173"]
 
     # Security
+    app_mode: Literal["local", "lan", "internal"] = "local"
+    secure_cookies: bool | None = None
     max_attempts: int = 5
     lockout_seconds: int = 300
     session_ttl: int = 43200
@@ -31,6 +35,12 @@ class Settings(BaseSettings):
     postgres_host: str = ""
     postgres_port: int = 5432
 
+    @model_validator(mode="after")
+    def validate_cookie_policy(self) -> Self:
+        if self.app_mode == "internal" and self.secure_cookies is False:
+            raise ValueError("APP_MODE=internal requires secure cookies")
+        return self
+
     @computed_field  # type: ignore[prop-decorator]
     @property
     def postgres_url(self) -> str:
@@ -42,7 +52,10 @@ class Settings(BaseSettings):
         )
 
     model_config = SettingsConfigDict(
-        env_file=".env", env_file_encoding="utf-8", extra="ignore"
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        hide_input_in_errors=True,
     )
 
 

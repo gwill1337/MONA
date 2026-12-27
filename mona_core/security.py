@@ -159,6 +159,13 @@ auth_router = APIRouter(tags=["Auth"])
 
 
 # ─── login & logout ─────────────────────────────────────────────────────────
+def _secure_cookie(request: Request) -> bool:
+    if settings.secure_cookies is not None:
+        return settings.secure_cookies
+    # Only an explicit LAN opt-in relaxes the localhost/HTTPS default.
+    return settings.app_mode != "lan" or request.url.scheme != "http"
+
+
 @auth_router.post("/auth/login", tags=["Auth"], response_model=LoginOut)
 async def login(
     body: LoginRequest,
@@ -196,7 +203,7 @@ async def login(
         key="user_session",
         value=session_id,
         httponly=True,
-        secure=True,
+        secure=_secure_cookie(request),
         samesite="lax",
         max_age=43200,
     )
@@ -205,7 +212,7 @@ async def login(
 
 @auth_router.post("/auth/logout", tags=["Auth"], response_model=MessageResponse)
 async def logout(
-    response: Response, user_session: str | None = Cookie(None)
+    request: Request, response: Response, user_session: str | None = Cookie(None)
 ) -> MessageResponse:
     if user_session:
         raw = await redis_client.get(f"session:{user_session}")
@@ -214,7 +221,9 @@ async def logout(
             await unregister_session(data["id"], user_session)
         await redis_client.delete(f"session:{user_session}")
 
-    response.delete_cookie("user_session")
+    response.delete_cookie(
+        "user_session", secure=_secure_cookie(request), httponly=True, samesite="lax"
+    )
     return MessageResponse(message="logged out")
 
 

@@ -17,7 +17,7 @@ for name in ("httpx2", "httpcore2"):
 def endpoint(url: str) -> httpx2.URL:
     try:
         parsed = httpx2.URL(url)
-    except ValueError, httpx2.InvalidURL:
+    except (ValueError, httpx2.InvalidURL):
         raise AgentError("Invalid webhook URL.") from None
     if (
         parsed.scheme not in {"http", "https"}
@@ -82,5 +82,5 @@ async def send(url: str, key: str, prompt: str, anomaly: AnomalySchema) -> int:
                 if not response.is_success:
                     raise AgentError(f"Webhook returned HTTP {response.status_code}.")
                 return response.status_code
-    except httpx2.HTTPError, httpx2.InvalidURL, OSError, ValueError:
+    except (httpx2.HTTPError, httpx2.InvalidURL, OSError, ValueError):
         raise AgentError("Webhook unreachable or timed out.") from None

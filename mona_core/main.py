@@ -40,8 +40,8 @@ app.add_middleware(
 
 @app.exception_handler(RequestValidationError)
 async def validation_error_handler(request: Request, exc: RequestValidationError):
-    # Missing fields can make FastAPI echo the entire input, including an API key.
-    if request.url.path.startswith("/api/v1/integrations/agents"):
+    # Missing fields can make FastAPI echo the entire input, including credentials.
+    if request.url.path.startswith(("/api/v1/integrations/agents", "/api/v1/auth/")):
         return JSONResponse(
             status_code=422,
             content={
