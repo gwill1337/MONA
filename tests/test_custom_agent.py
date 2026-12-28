@@ -41,13 +41,18 @@ def setup(monkeypatch):
 
 
 @pytest.fixture
-def requests(monkeypatch):
+def requests(monkeypatch, request):
     received = []
+    failure = getattr(request, "param", None)
 
     def respond(req):
         received.append(req)
         if req.method == "GET":
             return httpx2.Response(200, json={"data": [{"id": "hermes-agent"}]})
+        if isinstance(failure, Exception):
+            raise failure
+        if failure:
+            return httpx2.Response(failure, text="Model is loading")
         return httpx2.Response(
             200, json={"choices": [{"message": {"content": "# Result"}}]}
         )
@@ -159,6 +164,29 @@ def test_analysis(client, mock_admin_auth, db_session, requests, monkeypatch):
     agent_tasks.analyze_episode(uid, event.id)
     assert db_session.query(Anomaly).count() == 1
     assert db_session.query(AgentAnalysis).count() == 2
+
+
+@pytest.mark.parametrize(
+    "requests", [503, httpx2.ReadTimeout("timeout")], indirect=True
+)
+def test_analysis_does_not_retry(db_session, requests, monkeypatch):
+    metric = Metric(device="host", cpu=90, ram=50)
+    agent = Agent(**CONFIG)
+    db_session.add_all([metric, agent])
+    db_session.flush()
+    event = Anomaly(
+        metric_id=metric.id, device="host", cpu=90, ram=50, reason="CPU", score=0.8
+    )
+    db_session.add(event)
+    db_session.commit()
+    monkeypatch.setattr(
+        agent_tasks.analyze_episode,
+        "apply_async",
+        lambda *a, **kw: pytest.fail("unexpected retry"),
+    )
+    agent_tasks.analyze_episode(str(agent.id), event.id)
+    assert len(requests) == 1 and requests[0].method == "POST"
+    assert not db_session.query(AgentAnalysis).count()
 
 
 def test_cooldown(monkeypatch):
