@@ -8,7 +8,6 @@ RUN pip install --no-cache-dir uv
 
 WORKDIR /app
 
-# кэшируем зависимости отдельным слоем
 COPY pyproject.toml uv.lock* ./
 RUN uv sync --frozen --no-install-project || uv sync --no-install-project
 
