@@ -1,8 +1,14 @@
 # use this as an example for terraform.tfvars 
 
-# Web access through kind. "local" is host-only. For HTTPS, set app_mode
-# to "internal" and app_bind to the host LAN IPv4, e.g. "192.168.1.100".
-# "lan" uses unencrypted HTTP. Review the plan before replacing a cluster.
+# Web access through kind. "local" is host-only. Review the plan before replacing a cluster.
+# Both "lan" and "internal" require app_bind set to the MONA host's LAN IPv4, e.g. "192.168.1.100".
+# "lan": http://192.168.1.100:30081 (unencrypted credentials and session cookies).
+# For HTTPS set app_mode = "internal". After deployment export the public root from the MONA cluster:
+# kubectl -n mona exec deployment/mona-react -- cat /data/caddy/pki/authorities/local/root.crt > mona-root.crt
+# In Windows PowerShell use this instead:
+# kubectl -n mona exec deployment/mona-react -- cat /data/caddy/pki/authorities/local/root.crt | Set-Content -Encoding ascii mona-root.crt
+# Transfer mona-root.crt securely, verify its SHA-256 fingerprint against the host,
+# install it as a trusted root on each client and open https://192.168.1.100
 app_mode       = "local"
 app_bind       = "127.0.0.1"
 app_port       = 30081

@@ -1,4 +1,4 @@
-# Configuration guide for v1.0.0
+# MONA v2 configuration guide
 
 This guide covers the main options and flags for configuring MONA. There are two ways to run it: with Terraform (`terraform.tfvars`) or with Docker Compose (`.env`).
 
@@ -49,7 +49,7 @@ postgres_port = 5432
 grafana_admin_password = "change_me"
 ```
 
-Telegram alerts are optional. If `telegram_bot_token` and `telegram_chat_id` are empty, alerts are disabled.
+For Telegram delivery, configure both [receiver settings](#telegram-alerts). The dashboard shows recorded anomalies independently of message delivery.
 
 ### 3. Start
 
@@ -151,7 +151,9 @@ To return to host-only access, set `APP_MODE=local`, remove `APP_BIND` and `APP_
 
 # Full configuration
 
-MONA v2 runs the hybrid detector automatically. Remove the v1 window, minimum point, contamination and score threshold settings. Run the Alembic upgrade before starting v2 workers. Saved v1 models are archived. See [detection and training](README.md#how-anomaly-detection-works).
+MONA Hybrid runs automatically. CPU and RAM context checks apply in Auto and Manual modes without additional environment variables. Select the manual training period in the UI or API. See [detection and training](README.md#how-anomaly-detection-works).
+
+For an upgrade, stop the previous workers and scheduler, back up PostgreSQL and run `alembic upgrade head` with the new code before starting workers. The migrations archive v1 manual models, add per-device detection state and index the anomaly timestamps. Remove the obsolete detector settings `window`, `min_points`, `contamination` and `score_threshold` from older `terraform.tfvars` files. Terraform no longer declares these variables.
 
 ## Metric history
 
@@ -193,6 +195,44 @@ even after expiry. It defers pending detector history until a valid checkpoint
 covers it. Check the worker logs for processed days, input counts and runtime.
 PostgreSQL can reuse freed space after vacuuming, so the database file may
 not immediately shrink.
+
+## Anomaly integrations
+
+Open **Integrations** to configure an agent or webhook. Only administrators
+can change these settings. Each new episode triggers delivery. Further
+signals in the same episode update the dashboard without triggering another
+delivery.
+
+| Integration | Where it runs | Setup |
+| --- | --- | --- |
+| CLI agent | MONA Bridge on a machine with the chosen CLI | Sign in to the CLI, copy the Bridge command from the setup panel and run it from the repository root. Remote connections require HTTPS. |
+| [Custom Agent](docs/custom-agent.md) | API for model discovery and ML worker for analysis | Enter an OpenAI-compatible API root and choose a model. |
+| Webhook | API for tests and ML worker for delivery | Enter the full endpoint URL. Use **Send test** to send a sample event before enabling delivery. |
+
+Custom Agent and Webhook have separate destination lists. In Compose use
+JSON arrays in `.env`. In Terraform use lists in `terraform.tfvars`.
+
+| Destination | Compose | Terraform | Helm |
+| --- | --- | --- | --- |
+| Custom Agent API roots | `CUSTOM_AGENT_URLS` | `custom_agent_urls` | `customAgent.urls` |
+| Full webhook URLs | `WEBHOOK_URLS` | `webhook_urls` | `customAgent.webhookUrls` |
+
+Omit a list to allow public addresses and `host.docker.internal`. Set it
+to `[]` to block that integration. To allow a private LAN destination, list
+its exact URL. Both the API and ML worker need access. For saved bearer
+tokens, configure the same [encryption key](docs/custom-agent.md#mona-running-in-docker)
+on both services. See the [Kubernetes Secret instructions](docs/custom-agent.md#mona-running-in-kind-with-helm)
+for Helm deployments.
+
+A webhook receives a JSON POST with `prompt` and `anomaly`. The test event
+uses device `MONA-test` and ID `0`. A 2xx response within five seconds
+indicates success. Automatic delivery attempts start a cooldown per
+integration and device. Set it to zero to allow every new episode.
+Failed attempts are logged without automatic retries.
+
+Saved agent reports are visible to signed-in users and read-enabled MCP
+keys. Review what a CLI can include from local files before enabling report
+storage. See [MCP access controls](docs/architecture/mcp.md#managing-mcp-keys).
 
 ## Configuration `terraform.tfvars`
 
@@ -238,7 +278,11 @@ telegram_bot_token = ""  # token of your bot, you can get it from @BotFather
 telegram_chat_id   = ""  # ID of the chat where the bot sends alerts
 ```
 
-If both fields are empty, Telegram alerts are disabled.
+Terraform passes both values to the Alertmanager receiver. Without valid credentials, Telegram cannot deliver messages. The Kubernetes monitoring stack evaluates the rules separately from device metric collection.
+
+The default `MonaAnomalyDetected` alert includes the device, reasons and five-minute means. To configure another receiver, use the shared `summary` and `description` annotations. No dashboard link is required. Update any custom routes that match the former `MonaMLAnomalyDetected` name.
+
+If the dashboard shows an episode but no alert arrives, check the cluster Prometheus target for FastAPI and query `mona_anomaly_collection_success`. A value of 1 means the database query succeeded. Check `mona_anomaly_active` for recent activity and `mona_anomaly_reason_mean_percent` for its causes. See [alert timing and troubleshooting](docs/architecture/infrastructure.md#anomaly-alerts).
 
 ### Usernames and passwords
 
@@ -305,7 +349,7 @@ external_prometheus_url = ""
 
 ## Configuration `.env` for Docker Compose
 
-The ML and limiter options work the same way as in `terraform.tfvars`, see the sections above.
+The limiter settings follow the same conventions as in `terraform.tfvars`. Docker Compose runs MONA Hybrid and exposes `/metrics`. It does not bundle cluster Prometheus or Alertmanager.
 
 ### Log level
 

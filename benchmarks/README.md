@@ -24,7 +24,9 @@ the median of 25 calls. Timing excludes input construction and database I/O.
 | Sparse high readings | 0 |
 
 Use the same hardware, interpreter and dependencies when comparing timings.
-These five examples exercise MONA Shape and MONA Trend.
+These five examples run MONA Hybrid without a device profile. The RAM steps
+start from a 30% background and exercise MONA Trend. The 95.5% boundary
+in this example does not apply to the [high-background RAM checks](../docs/architecture/anomalies.md#context-before-and-after-training).
 
 ## Synthetic quality evaluation
 
@@ -37,6 +39,9 @@ uv run --no-sync python -m benchmarks.run --suite full --detector both --split v
 day 8, then MONA Adaptive GB on both. Each profile uses only the first
 seven days of that device's unmodified history. The run fails if a profile
 cannot be fitted. `initial` keeps Shape and Trend for both weeks.
+Both paths apply the same CPU and RAM context rules. Each intervention
+starts from a copy of the clean device state at its first tick. Its decisions
+never affect the next trial.
 Use `both` to isolate the effect of profiling on **the same week-two
 inputs**. Comparing one week with the other also changes the incidents
 and background.
@@ -79,7 +84,9 @@ There is no resampling to avoid gaps, existing episodes or difficult cases.
   Coverage is the fraction of scheduled ticks with an observation.
 - **p50/p95** measure minutes from injection onset to the first credited
   opening among hits only. A dash means no hits. Delays exclude collection,
-  scheduling and delivery time.
+  scheduling and delivery time. The benchmark counts stored-episode
+  openings in memory. It does not simulate checkpoint writes or
+  [Prometheus alert grouping](../docs/architecture/infrastructure.md#anomaly-alerts).
 
 [replay.py](replay.py) evaluates the runtime CPU and RAM scorers in batches
 on aligned inputs. [Tests](../tests/test_benchmarks.py) check episode

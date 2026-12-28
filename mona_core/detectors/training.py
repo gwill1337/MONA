@@ -28,7 +28,7 @@ MAX_STORED_MODELS = 10
 
 @app.task(name="tasks.train_model_task", soft_time_limit=900, time_limit=960)
 def train_model_task(hours: float, note: str = "", activate: bool = True):
-    """Train a pair of boosted detectors per device for a selected reference period."""
+    """Train MONA Adaptive GB for each device and resource over the selected period."""
     if not 1.5 <= hours <= 168:
         return {
             "status": "error",

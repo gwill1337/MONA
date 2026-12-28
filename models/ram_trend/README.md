@@ -3,8 +3,13 @@
 MONA Trend combines RAM step detection with a global classifier. This
 directory contains the classifier and the code to reproduce it.
 
+MONA Trend supplies the base RAM decision before a device profile applies.
+MONA Adaptive GB supplies it afterward. In both modes MONA Hybrid uses
+[separate rules for a high RAM baseline](../../docs/architecture/anomalies.md#context-before-and-after-training).
+Rebuilding this classifier leaves those rules and per-device profiles unchanged.
+
 The runtime reads `ram_trend.npz` from this directory. It contains numeric
-tree nodes and a scalar bias. The expected SHA-256 in `mona_core/boosting.py`
+tree nodes and a scalar bias. The expected SHA-256 in `mona_core/detectors/boosting.py`
 is `dbb18491eb4fa222451c9b730384ffd1404708867371ef4b8915af9a87ad4e57`.
 The model loader disables pickle and caches the verified result.
 
@@ -33,6 +38,6 @@ out of Git and Docker. Neither command replaces the runtime file.
   scikit-learn 1.9.0. It produced 265,072 samples and a byte-identical file.
   Other platforms and dependency versions can affect the result.
 
-Keep feature order aligned with `ram_margin` in `mona_core/boosting.py`.
+Keep feature order aligned with `ram_margin` in `mona_core/detectors/boosting.py`.
 A candidate mismatch is a reason to investigate. Never update the pinned
 digest automatically. See the [release and rollback guidance](../../docs/architecture/ml-pipeline.md#mona-trend-model-lifecycle).
