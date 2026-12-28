@@ -71,7 +71,7 @@ roughly one day at a time. Only recent hits can open or extend an episode.
 ### Late data and device identity
 
 The SQLAlchemy `SessionLocal` before-flush handler in
-[`db.py`](../../mona_core/db.py) checks the earliest affected timestamp per
+[`db/events.py`](../../mona_core/db/events.py) checks the earliest affected timestamp per
 device. It invalidates a checkpoint when a reading at or before its boundary
 is inserted, edited or deleted. Moving a reading checks both histories.
 Writers and detectors acquire the same ordered PostgreSQL transaction locks.

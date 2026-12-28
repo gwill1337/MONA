@@ -6,7 +6,15 @@ to the data independently.
 
 `frontend/src/api.tsx` builds the request URL from `API`, `API_VERSION` and the
 endpoint, sends credentials with Axios, and converts failures into `ApiError`.
-The error parser handles text, nested messages and validation error arrays.
+The production client uses the page origin and the `/api/v1` prefix by
+default. Caddy forwards API requests. The error parser handles text,
+nested messages and validation error arrays.
+
+The dashboard requests the fleet view for more than five devices. When
+working with [historical intervals](backend.md#metric-history), preserve
+the sample count and range in tooltips. The anomaly inspector requests
+original readings with `raw_only=true`. Gaps around an older opening can
+be expected after rotation.
 
 When changing a response, follow the field from the corresponding Python
 schema to the page and its child components. Check loading, empty, failed and

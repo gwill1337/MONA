@@ -14,9 +14,11 @@ docker build -f docker/Dockerfile.celery -t mona-worker:check .
 docker run --rm --network none mona-worker:check python -c "from mona_core.detectors.boosting import ram_tree; print(ram_tree()[0].shape)"
 ```
 
-`mona_core/celery_conf.py` routes collection to `collect` and detection and
-training to `ml`. Check the worker arguments in the Helm templates if a queue
-stops draining. Inspect the Beat deployment for scheduling problems.
+`mona_core/celery_conf.py` routes collection to `collect`. The `ml` queue
+handles detection, training, [Custom Agent and webhook delivery](../../ConfigurationGuide.md#anomaly-integrations)
+and [optional daily rotation](../../ConfigurationGuide.md#metric-history).
+Check the worker arguments in the Helm templates if a queue stops draining.
+Inspect the Beat deployment for scheduling problems.
 
 `mona-chart/templates/` also contains the API, migration job, database, Redis,
 Prometheus and service monitoring resources. Terraform entry points are in

@@ -9,6 +9,14 @@ FastMCP checks tool tags when listing and calling tools. Tag new tools with
 Prompts and documentation resources require read access.
 The browser's session cookie and MCP API keys have different lifecycles.
 
+## Health checks
+
+`get_mona_health` checks API liveness, readiness and Prometheus. The
+`postgres` entry maps to `/health/live`, which only checks the API process.
+The `redis` entry maps to `/health/ready`, which checks both PostgreSQL and
+Redis. A failed readiness probe alone cannot identify which dependency is
+down. A successful JSON probe can supply an optional `detail` string.
+
 ## Managing MCP keys
 
 Administrators manage keys on the MCP page or through [the API](../../mona_core/routers/mcp.py).
@@ -45,7 +53,11 @@ to saved agent reports, which can contain excerpts from local logs.
    offset use UTC. Each summary reports sample count, first and last timestamps,
    and CPU and RAM min, avg and max in percent over the full interval.
    Empty intervals have null statistics. Check `end_in_future` for partial
-   windows. The default `raw` mode still pages individual readings.
+   windows. The default `raw` mode pages stored points. After
+   [rotation](backend.md#metric-history), these can include intervals with
+   `id: null`, a start timestamp, `interval_seconds` and `sample_count`.
+   CPU and RAM are means with separate minima and maxima. Summaries weight
+   each mean by its sample count. Time filters use interval start times.
 4. Use `get_similar_anomalies` for earlier openings. The default is five
    matches over seven days. Request up to 20 matches over 1–90 days.
    `distance_pp` adds the absolute CPU and RAM differences in percentage points.
@@ -64,7 +76,7 @@ Omit `before_id` and repeat until `next_offset` is null. Offsets count character
 
 ## Example change to a device field
 
-1. Trace the database model in `mona_core/db.py`, the input validator in
+1. Trace the database model in `mona_core/db/tables/`, the input validator in
    `mona_core/validators.py` and the API routes in `mona_core/routers/devices.py`.
 2. Inspect `mcp/devices.py` separately. It opens database sessions directly,
    constructs output fields and validates inputs. HTTP middleware changes
