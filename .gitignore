@@ -1,3 +1,6 @@
+# Local implementation plans
+/docs/plans/
+
 # Terraform
 .terraform/
 .terraform.lock.hcl
