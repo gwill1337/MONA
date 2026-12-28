@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 import bcrypt
 from sqlalchemy import (
     JSON,
+    BigInteger,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -69,7 +70,36 @@ class Metric(Base):
         DateTime(timezone=True), default=lambda: datetime.now(UTC), active_history=True
     )
 
-    __table_args__ = (Index("idx_metrics_device_timestamp", "device", "timestamp"),)
+    # Referenced rows already counted in an aggregate.
+    archived: Mapped[bool] = mapped_column(server_default=false())
+
+    __table_args__ = (
+        Index("idx_metrics_device_timestamp", "device", "timestamp"),
+        Index("idx_metrics_timestamp_brin", "timestamp", postgresql_using="brin"),
+    )
+
+
+class MetricAggregate(Base):
+    __tablename__ = "metrics_aggregated"
+
+    id: Mapped[int_pk]
+    device: Mapped[str]
+    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    interval_seconds: Mapped[int]
+    cpu_avg: Mapped[float]
+    cpu_min: Mapped[float]
+    cpu_max: Mapped[float]
+    ram_avg: Mapped[float]
+    ram_min: Mapped[float]
+    ram_max: Mapped[float]
+    sample_count: Mapped[int] = mapped_column(BigInteger)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "timestamp", "device", "interval_seconds", name="uq_metrics_interval"
+        ),
+        Index("idx_aggregated_device_timestamp", "device", "timestamp"),
+    )
 
 
 class DeviceProfile(Base):
@@ -89,7 +119,7 @@ class DetectionState(Base):
     __tablename__ = "detection_states"
     device: Mapped[str] = mapped_column(primary_key=True)
     first_metric_id: Mapped[int | None] = mapped_column(
-        ForeignKey("metrics.id", ondelete="SET NULL")
+        ForeignKey("metrics.id", ondelete="SET NULL"), index=True
     )
     boundary: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     metadata_bytes: Mapped[bytes] = mapped_column(LargeBinary)
@@ -165,6 +195,9 @@ def invalidate_histories(db: Session, _context, _instances) -> None:
         reused = db.scalars(
             select(names.c.name).where(
                 select(Metric.id).where(Metric.device == names.c.name).exists()
+                | select(MetricAggregate.id)
+                .where(MetricAggregate.device == names.c.name)
+                .exists()
                 | select(DetectionState.device)
                 .where(DetectionState.device == names.c.name)
                 .exists()

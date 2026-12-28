@@ -6,8 +6,9 @@ from server import mcp
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from mona_core.db import Anomaly, Device, Metric, SessionLocal
+from mona_core.db import Anomaly, Device, SessionLocal
 from mona_core.detectors.anomaly_core import as_utc
+from mona_core.metric_history import history, weighted_mean
 
 
 def _parse_time(value: str | None) -> datetime | None:
@@ -47,20 +48,21 @@ def _summary(
     include_start: bool = True,
     include_end: bool = True,
 ) -> dict:
-    ts = Metric.timestamp
+    points = history()
+    ts = points.timestamp
     row = db.execute(
         select(
-            func.count().label("samples"),
+            func.coalesce(func.sum(points.sample_count), 0).label("samples"),
             func.min(ts).label("first"),
             func.max(ts).label("last"),
-            func.min(Metric.cpu).label("cpu_min"),
-            func.avg(Metric.cpu).label("cpu_avg"),
-            func.max(Metric.cpu).label("cpu_max"),
-            func.min(Metric.ram).label("ram_min"),
-            func.avg(Metric.ram).label("ram_avg"),
-            func.max(Metric.ram).label("ram_max"),
+            func.min(points.cpu_min).label("cpu_min"),
+            weighted_mean(points, "cpu").label("cpu_avg"),
+            func.max(points.cpu_max).label("cpu_max"),
+            func.min(points.ram_min).label("ram_min"),
+            weighted_mean(points, "ram").label("ram_avg"),
+            func.max(points.ram_max).label("ram_max"),
         ).where(
-            Metric.device == device,
+            points.device == device,
             ts >= start if include_start else ts > start,
             ts <= end if include_end else ts < end,
         )
@@ -71,7 +73,7 @@ def _summary(
         "start_inclusive": include_start,
         "end_inclusive": include_end,
         "end_in_future": end > datetime.now(UTC),
-        "count": row.samples,
+        "count": int(row.samples),
         "first_timestamp": _iso(row.first),
         "last_timestamp": _iso(row.last),
         "unit": "percent",
@@ -114,13 +116,14 @@ def get_device_metrics(
     if start is not None and end is not None and start > end:
         return json.dumps({"error": "start_time must be <= end_time"})
 
-    filters = [Metric.device == device]
+    points = history()
+    filters = [points.device == device]
 
     if start is not None:
-        filters.append(Metric.timestamp >= start)
+        filters.append(points.timestamp >= start)
 
     if end is not None:
-        filters.append(Metric.timestamp <= end)
+        filters.append(points.timestamp <= end)
 
     with SessionLocal() as session:
         if mode == "summary":
@@ -130,12 +133,12 @@ def get_device_metrics(
                 {"device": device, "summary": _summary(session, device, start, end)}
             )
 
-        total = session.scalar(select(func.count()).select_from(Metric).where(*filters))
+        total = session.scalar(select(func.count(points.device)).where(*filters))
 
-        metrics = session.scalars(
-            select(Metric)
+        metrics = session.execute(
+            select(*points)
             .where(*filters)
-            .order_by(Metric.timestamp.desc(), Metric.id.desc())
+            .order_by(points.timestamp.desc(), points.cursor_id.desc())
             .limit(limit)
             .offset(offset)
         ).all()
@@ -152,6 +155,21 @@ def get_device_metrics(
                 "data": [
                     {
                         "id": m.id,
+                        **(
+                            {
+                                key: getattr(m, key)
+                                for key in (
+                                    "cpu_min",
+                                    "cpu_max",
+                                    "ram_min",
+                                    "ram_max",
+                                    "interval_seconds",
+                                    "sample_count",
+                                )
+                            }
+                            if m.interval_seconds
+                            else {}
+                        ),
                         "device": m.device,
                         "cpu": m.cpu,
                         "ram": m.ram,

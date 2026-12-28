@@ -8,7 +8,8 @@ from pydantic import AwareDatetime, BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from mona_core.db import Anomaly, Metric, TrainedModel
+from mona_core.db import Anomaly, Metric, MetricAggregate, TrainedModel
+from mona_core.metric_history import history, weighted_mean
 from mona_core.schemas.dashboard import DashboardAnomaly, DashboardMetric, DashboardOut
 from mona_core.schemas.models import ModelInfo
 from mona_core.security import (
@@ -72,6 +73,63 @@ def _bucket_seconds(hours: float) -> int:
     return 60
 
 
+def _grouped_metrics(names, since, until, step, overview=False):
+    points = history()
+    bucket = func.floor(func.extract("epoch", points.timestamp) / step) * step
+    columns = [*points, bucket.label("bucket")]
+    if overview:
+        for field in ("cpu", "ram"):
+            columns.append(
+                func.first_value(points.timestamp)
+                .over(
+                    partition_by=(bucket, points.device),
+                    order_by=(points[field + "_max"].desc(), points.timestamp),
+                )
+                .label(field + "_time")
+            )
+    samples = select(*columns).where(points.timestamp <= until)
+    if names is not None:
+        samples = samples.where(points.device.in_(names))
+    if since:
+        samples = samples.where(points.timestamp >= since)
+    src = samples.subquery().c
+    aggregates = [
+        src.bucket,
+        src.device,
+        func.min(src.id).label("first_id"),
+        func.sum(src.sample_count).label("sample_count"),
+        func.max(src.interval_seconds).label("interval_seconds"),
+    ]
+    for field in ("cpu", "ram"):
+        aggregates.extend(
+            [
+                weighted_mean(src, field).label(field),
+                func.min(src[field + "_min"]).label(field + "_min"),
+                func.max(src[field + "_max"]).label(field + "_peak"),
+            ]
+        )
+        if overview:
+            aggregates.append(func.min(src[field + "_time"]).label(field + "_time"))
+    return (
+        select(*aggregates)
+        .group_by(src.bucket, src.device)
+        .order_by(src.bucket, src.device)
+    )
+
+
+def _archive_fields(row, step):
+    if not row.interval_seconds:
+        return {}
+    return dict(
+        interval_seconds=max(step, row.interval_seconds),
+        sample_count=int(row.sample_count),
+        cpu_min=row.cpu_min,
+        cpu_max=row.cpu_peak,
+        ram_min=row.ram_min,
+        ram_max=row.ram_peak,
+    )
+
+
 @user_router.post("/dashboard/view")
 def dashboard_view(selection: DashboardSelection, db: Session = Depends(get_db)):
     names = set(selection.devices)
@@ -81,44 +139,13 @@ def dashboard_view(selection: DashboardSelection, db: Session = Depends(get_db))
         since = until - timedelta(hours=selection.hours)
     duration = (until - since).total_seconds() if since else 720 * 3600
     step = _bucket_seconds(duration / 3600)
-    bucket = func.floor(func.extract("epoch", Metric.timestamp) / step) * step
-    columns = [Metric.device, bucket.label("bucket"), Metric.cpu, Metric.ram]
     overview = len(names) > 5
-    if overview:
-        for field in ("cpu", "ram"):
-            columns.append(
-                func.first_value(Metric.timestamp)
-                .over(
-                    partition_by=(bucket, Metric.device),
-                    order_by=(getattr(Metric, field).desc(), Metric.timestamp),
-                )
-                .label(field + "_time")
-            )
-    samples = select(*columns).where(
-        Metric.device.in_(names), Metric.timestamp <= until
-    )
+    grouped = _grouped_metrics(names, since, until, step, overview)
     events = select(Anomaly).where(
         Anomaly.device.in_(names), Anomaly.timestamp <= until
     )
     if since:
-        samples = samples.where(Metric.timestamp >= since)
         events = events.where(Anomaly.timestamp >= since)
-    src = samples.subquery().c
-    aggregates = [src.bucket, src.device]
-    for field in ("cpu", "ram"):
-        aggregates.extend(
-            [
-                func.avg(src[field]).label(field),
-                func.max(src[field]).label(field + "_peak"),
-            ]
-        )
-        if overview:
-            aggregates.append(func.min(src[field + "_time"]).label(field + "_time"))
-    grouped = (
-        select(*aggregates)
-        .group_by(src.bucket, src.device)
-        .order_by(src.bucket, src.device)
-    )
     metrics, fleet = [], []
     latest: dict[str, LatestDeviceMetric] = {}
     chart_end = None
@@ -127,7 +154,10 @@ def dashboard_view(selection: DashboardSelection, db: Session = Depends(get_db))
     ):
         rows = list(group)
         timestamp = datetime.fromtimestamp(float(epoch), UTC)
-        chart_end = min(int(float(epoch) + step) * 1000, int(until.timestamp() * 1000))
+        chart_end = min(
+            int(float(epoch) + max(step, max(r.interval_seconds for r in rows))) * 1000,
+            int(until.timestamp() * 1000),
+        )
         for r in rows:
             old = latest.get(r.device)
             latest[r.device] = LatestDeviceMetric(
@@ -139,7 +169,13 @@ def dashboard_view(selection: DashboardSelection, db: Session = Depends(get_db))
             )
             if not overview:
                 metrics.append(
-                    dict(timestamp=timestamp, device=r.device, cpu=r.cpu, ram=r.ram)
+                    dict(
+                        timestamp=timestamp,
+                        device=r.device,
+                        cpu=r.cpu,
+                        ram=r.ram,
+                        **_archive_fields(r, step),
+                    )
                 )
         if overview:
             point: dict[str, Any] = dict(timestamp=timestamp, count=len(rows))
@@ -153,6 +189,17 @@ def dashboard_view(selection: DashboardSelection, db: Session = Depends(get_db))
                     device=winner.device,
                     time=getattr(winner, field + "_time"),
                 )
+                if any(r.interval_seconds for r in rows):
+                    n = sum(int(r.sample_count) for r in rows)
+                    point[field].update(
+                        interval_seconds=max(
+                            step, max(r.interval_seconds for r in rows)
+                        ),
+                        sample_count=n,
+                        mean=sum(getattr(r, field) * int(r.sample_count) for r in rows)
+                        / n,
+                        minimum=min(getattr(r, field + "_min") for r in rows),
+                    )
             fleet.append(point)
     event_bucket = func.floor(func.extract("epoch", Anomaly.timestamp) / step) * step
     grouped_events = (
@@ -200,7 +247,9 @@ def get_dashboard_data(
     max_points: int = Query(default=2000, le=10000),
     db: Session = Depends(get_db),
 ) -> DashboardOut:
-    devices = list(db.scalars(select(Metric.device).distinct()).all())
+    devices = list(
+        db.scalars(select(Metric.device).union(select(MetricAggregate.device))).all()
+    )
 
     now = datetime.now(UTC)
 
@@ -218,47 +267,36 @@ def get_dashboard_data(
 
     bucket_seconds = _bucket_seconds(delta_hours)
 
-    epoch_bucket = (
-        func.floor(func.extract("epoch", Metric.timestamp) / bucket_seconds)
-        * bucket_seconds
-    )
-    bucket_timestamp = func.to_timestamp(epoch_bucket)
-
-    stmt_m = (
-        select(
-            Metric.device,
-            bucket_timestamp.label("timestamp"),
-            func.avg(Metric.cpu).label("cpu"),
-            func.avg(Metric.ram).label("ram"),
-        )
-        .group_by(Metric.device, epoch_bucket)
-        .order_by(epoch_bucket.asc())
-        .limit(max_points)
-    )
+    stmt_m = _grouped_metrics(
+        {device} if device else None, since, until, bucket_seconds
+    ).limit(max_points)
 
     stmt_a = select(Anomaly).order_by(Anomaly.timestamp.asc())
 
     if device:
-        stmt_m = stmt_m.where(Metric.device == device)
         stmt_a = stmt_a.where(Anomaly.device == device)
     if since:
-        stmt_m = stmt_m.where(Metric.timestamp >= since)
         stmt_a = stmt_a.where(Anomaly.timestamp >= since)
     if until:
-        stmt_m = stmt_m.where(Metric.timestamp <= until)
         stmt_a = stmt_a.where(Anomaly.timestamp <= until)
 
     raw_metrics = db.execute(stmt_m).all()
 
     metrics = [
         DashboardMetric(
-            id=i,
+            id=row.first_id if row.sample_count == 1 else None,
             device=row.device,
             cpu=float(row.cpu),
             ram=float(row.ram),
-            timestamp=row.timestamp,
+            timestamp=datetime.fromtimestamp(float(row.bucket), UTC),
+            sample_count=int(row.sample_count),
+            interval_seconds=max(bucket_seconds, row.interval_seconds),
+            cpu_min=row.cpu_min,
+            cpu_max=row.cpu_peak,
+            ram_min=row.ram_min,
+            ram_max=row.ram_peak,
         )
-        for i, row in enumerate(raw_metrics)
+        for row in raw_metrics
     ]
 
     anomalies = list(db.scalars(stmt_a).all())

@@ -9,7 +9,8 @@ from sqlalchemy import or_, select, tuple_
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from mona_core.db import Anomaly, Device, Metric, SessionLocal
+from mona_core.db import Anomaly, Device, SessionLocal
+from mona_core.metric_history import history
 from mona_core.schemas.metrics import MetricSchema, MetricsOut
 from mona_core.security import (
     get_db,
@@ -121,35 +122,34 @@ def get_metrics(
     device: str | None = None,
     hours: int = Query(default=1, le=24 * 7),
     before: datetime | None = None,
-    before_id: int | None = Query(default=None, gt=0),
+    before_id: int | None = None,
+    raw_only: bool = False,
     start: datetime | None = None,
     limit: int = Query(default=500, ge=1, le=5000),
     db: Session = Depends(get_db),
 ) -> MetricsOut:
     since = start if start is not None else datetime.now(UTC) - timedelta(hours=hours)
-    flagged = select(Anomaly.id).where(Anomaly.metric_id == Metric.id).exists()
-    stmt = select(
-        Metric.id,
-        Metric.device,
-        Metric.timestamp,
-        Metric.cpu,
-        Metric.ram,
-        flagged.label("is_anomaly"),
-    ).where(Metric.timestamp >= since)
+    points = history(raw_only=raw_only)
+    flagged = select(Anomaly.id).where(Anomaly.metric_id == points.id).exists()
+    stmt = select(*points, flagged.label("is_anomaly")).where(points.timestamp >= since)
     if device:
-        stmt = stmt.where(Metric.device == device)
+        stmt = stmt.where(points.device == device)
     if before_id is not None:
         if before is None:
             raise HTTPException(422, "before_id requires before")
-        stmt = stmt.where(tuple_(Metric.timestamp, Metric.id) < (before, before_id))
+        stmt = stmt.where(
+            tuple_(points.timestamp, points.cursor_id) < (before, before_id)
+        )
     elif before:
-        stmt = stmt.where(Metric.timestamp < before)
-    stmt = stmt.order_by(Metric.timestamp.desc(), Metric.id.desc()).limit(limit + 1)
+        stmt = stmt.where(points.timestamp < before)
+    stmt = stmt.order_by(points.timestamp.desc(), points.cursor_id.desc()).limit(
+        limit + 1
+    )
     rows = db.execute(stmt).all()
 
     cursor = rows[limit - 1] if len(rows) > limit else None
     return MetricsOut(
         items=[MetricSchema.model_validate(m) for m in rows[:limit]],
         next_cursor=cursor.timestamp if cursor else None,
-        next_cursor_id=cursor.id if cursor else None,
+        next_cursor_id=cursor.cursor_id if cursor else None,
     )

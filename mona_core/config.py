@@ -35,6 +35,32 @@ class Settings(BaseSettings):
     postgres_host: str = ""
     postgres_port: int = 5432
 
+    metrics_rotation_enabled: bool = False
+    metrics_raw_days: int = 30
+    metrics_5m_days: int = 90
+    metrics_30m_days: int = 180
+    metrics_retention_days: int = 0
+
+    @model_validator(mode="after")
+    def validate_rotation(self) -> Self:
+        if (
+            not 7
+            <= self.metrics_raw_days
+            < self.metrics_5m_days
+            < self.metrics_30m_days
+        ):
+            raise ValueError(
+                "Require 7 <= METRICS_RAW_DAYS < METRICS_5M_DAYS < METRICS_30M_DAYS"
+            )
+        if (
+            self.metrics_retention_days
+            and self.metrics_retention_days <= self.metrics_30m_days
+        ):
+            raise ValueError(
+                "METRICS_RETENTION_DAYS must be 0 or exceed METRICS_30M_DAYS"
+            )
+        return self
+
     @model_validator(mode="after")
     def validate_cookie_policy(self) -> Self:
         if self.app_mode == "internal" and self.secure_cookies is False:

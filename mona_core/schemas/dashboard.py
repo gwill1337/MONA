@@ -3,6 +3,7 @@ from typing import Optional
 
 from pydantic import BaseModel, ConfigDict
 
+from mona_core.schemas.metrics import MetricPoint
 from mona_core.schemas.models import ModelInfo
 
 
@@ -18,14 +19,8 @@ class DashboardAnomaly(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class DashboardMetric(BaseModel):
-    id: int
-    timestamp: datetime
-    cpu: float
-    ram: float
-    device: str
-
-    model_config = ConfigDict(from_attributes=True)
+class DashboardMetric(MetricPoint):
+    pass
 
 
 class DashboardOut(BaseModel):

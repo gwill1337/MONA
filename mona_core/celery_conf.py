@@ -1,6 +1,7 @@
 import os
 
 from celery import Celery
+from celery.schedules import crontab
 
 from mona_core.config import settings
 
@@ -11,6 +12,7 @@ app = Celery(
     "mona",
     include=[
         "mona_core.tasks",
+        "mona_core.rotation",
         "mona_core.agent_tasks",
         "mona_core.detectors.ml",
         "mona_core.detectors.training",
@@ -29,6 +31,7 @@ app.conf.update(
     task_default_queue="default",
     task_routes={
         "tasks.collect_and_save": {"queue": "collect"},
+        "tasks.rotate_metrics": {"queue": "ml"},
         "ml.*": {"queue": "ml"},
         "tasks.train_model_task": {"queue": "ml"},
     },
@@ -46,3 +49,9 @@ app.conf.beat_schedule = {
         "options": {"expires": TASK_EXPIRES_SECONDS},
     },
 }
+
+if settings.metrics_rotation_enabled:
+    app.conf.beat_schedule["rotate-metrics"] = {
+        "task": "tasks.rotate_metrics",
+        "schedule": crontab(hour=3, minute=0),
+    }

@@ -22,3 +22,26 @@ fails. Preserve that distinction when changing startup or dependencies.
 Run `uv run --no-sync pytest -q tests/test_auth.py tests/test_devices.py tests/test_probes.py`.
 For database changes also run the relevant migration tests. The SQLite test
 fixtures cannot establish PostgreSQL compatibility for every query.
+
+## Metric history
+
+See [metric history settings](../../ConfigurationGuide.md#metric-history)
+for the schedule and storage policy. `mona_core/rotation.py` holds the
+worker task. It uses the same device locks as the detector and marks retained
+foreign-key targets with `metrics.archived`. The detector still finds its
+original first sample. The API and MCP use `mona_core/metric_history.py`
+to combine unarchived samples with stored intervals in one SQL query.
+
+For `/api/v1/db-metrics`, pass both `next_cursor` and `next_cursor_id`
+back as `before` and `before_id`. The latter is a signed pagination key.
+An archive row has `id: null`, a UTC start and `interval_seconds`.
+Time filters select intervals by start. CPU and RAM hold the means.
+Use `sample_count` for weighting and the `_min` and `_max` fields for
+the range. The timestamp of an interval cannot locate its peak.
+The anomaly inspector requests `raw_only=true` to see retained samples
+with real IDs and exact timestamps, including archived references.
+
+To run the rotation integration tests, set `MONA_TEST_POSTGRES_URL` to
+a disposable PostgreSQL 16 database and run
+`uv run --no-sync pytest -q tests/test_metric_rotation.py`. Each PostgreSQL
+case creates and drops its own schema.
