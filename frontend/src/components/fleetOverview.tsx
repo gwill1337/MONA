@@ -8,6 +8,10 @@ import { AnomalyLegend, AnomalyStrip, intervalLabel, type AnomalyInterval } from
 import { RAW_WINDOW_MS, SampleChart } from "./anomalyFeed";
 
 interface Distribution {
+  interval_seconds?: number;
+  sample_count?: number;
+  minimum?: number;
+  mean?: number;
   band: [number, number];
   median: number;
   peak: number;
@@ -37,7 +41,8 @@ export function FleetChart({ field, intervals, total, anomalyIntervals, zoom }: 
 }) {
   const [detail, setDetail] = useState<Distribution | null>(null);
   const color = field === "cpu" ? "#22d3ee" : "#a78bfa";
-  const points = intervals.map(i => ({ ...i[field], ts: parseTs(i.timestamp), count: i.count }));
+  const points = intervals.map(i => ({ ...i[field],
+    range: i[field].interval_seconds ? [i[field].minimum, i[field].peak] : undefined, ts: parseTs(i.timestamp), count: i.count }));
   if (!points.length) return <p className="py-20 text-center text-slate-400">No measurements</p>;
   const highest = points.reduce((a,b) => a.peak >= b.peak ? a : b);
   const first = points[0].ts;
@@ -62,6 +67,8 @@ export function FleetChart({ field, intervals, total, anomalyIntervals, zoom }: 
         <XAxis dataKey="ts" type="number" domain={domain} ticks={ticks.length ? ticks : undefined} allowDataOverflow minTickGap={40}
           tickFormatter={v => new Date(v).toLocaleString(undefined, tickFormat)} tick={{fontSize:11}} />
         <YAxis domain={[0,100]} unit="%" tick={{fontSize:11}} />
+        <Area dataKey="range" fill={color} fillOpacity={0.1} stroke="none" isAnimationActive={false} tooltipType="none" />
+        <Line dataKey="mean" stroke={color} strokeDasharray="4 3" dot={false} isAnimationActive={false} />
         <Area dataKey="band" fill={color} fillOpacity={0.18} stroke="none" isAnimationActive={false} />
         <Line dataKey="median" stroke={color} strokeWidth={2} dot={points.length===1} isAnimationActive={false} />
         {visible.map(point => <ReferenceDot key={point.ts} x={point.ts} y={point.peak}
@@ -73,7 +80,10 @@ export function FleetChart({ field, intervals, total, anomalyIntervals, zoom }: 
           return active && p ? <div className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs leading-5">
             <p>Interval from {new Date(p.ts).toLocaleString()}</p>
             <p>Median {p.median.toFixed(1)}% · P10–P90 {p.band.map(v => v.toFixed(1)).join("–")}%</p>
-            <p>Peak {p.peak.toFixed(1)}% · {p.device} · {formatDateTime(p.time)}</p>
+            {p.interval_seconds ? <>
+              <p>Until {new Date(p.ts + p.interval_seconds * 1000).toLocaleString()} · {p.sample_count} samples</p>
+              <p>Avg {p.mean?.toFixed(1)}% · Min {p.minimum?.toFixed(1)}% · Max {p.peak.toFixed(1)}% ({p.device})</p>
+            </> : <p>Peak {p.peak.toFixed(1)}% · {p.device} · {formatDateTime(p.time)}</p>}
             {flagged && <p className="text-red-300">{intervalLabel(flagged)}</p>}
             <p>{p.count} / {total} devices reporting</p>
           </div> : null;
@@ -83,14 +93,17 @@ export function FleetChart({ field, intervals, total, anomalyIntervals, zoom }: 
     ); }}</ChartZoom>
     <div className="flex flex-wrap items-center gap-4 text-xs text-slate-300">
       <span style={{color}}>━ Median</span><span style={{color}}>▧ P10–P90</span>
-      <span className="text-amber-300">● Raw peak</span>
+      <span className="text-amber-300">● Peak</span>
+      {points.some(p => p.interval_seconds) && <span>┄ Avg · shading extends to min–max</span>}
       <AnomalyLegend />
       <button className="underline cursor-pointer hover:text-white transition-colors duration-300" onClick={() => setDetail(highest)}>Inspect highest peak</button>
     </div>
     {detail && <div className="mt-4 rounded-lg bg-slate-950 p-3 text-xs">
       <button className="float-right underline cursor-pointer hover:text-red-400 transition-colors duration-300" onClick={() => setDetail(null)}>Close</button>
+      {detail.interval_seconds ? <p>{detail.device} · Peak {detail.peak.toFixed(1)}% in interval starting {formatDateTime(detail.time)}. Exact time unavailable.</p> : <>
       <p>{detail.device} · {formatDateTime(detail.time)} · {detail.peak.toFixed(1)}% · ±{RAW_WINDOW_MS / 60_000} min</p>
       <SampleChart key={detail.device + detail.time} device={detail.device} timestamp={detail.time} windowMs={RAW_WINDOW_MS} />
+      </>}
     </div>}
   </>;
 }

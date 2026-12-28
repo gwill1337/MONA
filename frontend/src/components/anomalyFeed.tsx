@@ -45,6 +45,7 @@ export function SampleChart({ device, timestamp, detailed = false, windowMs = DE
       device,
       start: new Date(ts - windowMs).toISOString(),
       before: new Date(ts + windowMs).toISOString(),
+      raw_only: true,
       limit: 5000,
     };
     apiFetch<{ items: RawSample[] }>("/db-metrics", { params, signal: controller.signal })
@@ -59,7 +60,7 @@ export function SampleChart({ device, timestamp, detailed = false, windowMs = DE
 
   if (error) return <p>Could not load measurements.</p>;
   if (!samples) return <p>Loading measurements…</p>;
-  if (!samples.length) return <p>No measurements in this interval.</p>;
+  if (!samples.length) return <p>No raw measurements retained in this interval.</p>;
   const timeLabel = (value: number) => new Date(value).toLocaleTimeString("ru-RU");
   const eventSample = samples.find(s => s.ts === ts);
   const axisTick = { fill: "#e4e4e7", fontSize: 11 };

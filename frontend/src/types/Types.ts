@@ -6,6 +6,12 @@ export interface Device {
 }
 
 export interface MetricPoint {
+    interval_seconds?: number;
+    sample_count?: number;
+    cpu_min?: number;
+    cpu_max?: number;
+    ram_min?: number;
+    ram_max?: number;
     timestamp: string;
     cpu: number;
     ram: number;

@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { apiFetch } from "../api";
 import {
-  LineChart, Line, XAxis, YAxis, CartesianGrid,
+  ComposedChart, Area, Line, XAxis, YAxis, CartesianGrid,
   Tooltip, ResponsiveContainer, ReferenceDot,
 } from "recharts";
 import {
@@ -10,7 +10,7 @@ import {
   Clock, Cpu, MemoryStick, RefreshCw,
   Server,
 } from "lucide-react";
-import { getDeviceColor, parseTs, toBucket } from "../helpers/helpers";
+import { getDeviceColor, parseTs } from "../helpers/helpers";
 import { DeviceTable, FleetChart, type DashboardView } from "../components/fleetOverview";
 import type { Device } from "./DeviceAdmin";
 import { ChartZoom, ZoomPlotBounds, type ZoomHistory } from "../components/chartZoom";
@@ -184,12 +184,22 @@ export default function Dashboard() {
   // Memoized so Recharts gets the same array between unrelated re-renders —
   // otherwise the line draw animation restarts/cuts off on every setState.
   const chartData = useMemo(() => {
-    const timelineMap = new Map<number, Record<string, number>>();
+    type ChartRow = { ts: number } & Record<string, number | [number, number]>;
+    const timelineMap = new Map<number, ChartRow>();
     (metrics ?? []).forEach((m) => {
-      const ts = toBucket(m.timestamp);
-      const row = timelineMap.get(ts) ?? { ts };
+      const ts = parseTs(m.timestamp);
+      const row: ChartRow = timelineMap.get(ts) ?? { ts };
       row[`${m.device}__cpu`] = m.cpu;
       row[`${m.device}__ram`] = m.ram;
+      if (m.interval_seconds && m.sample_count) {
+        for (const field of ["cpu", "ram"] as const) {
+          const key = `${m.device}__${field}`;
+          const low = m[`${field}_min`], high = m[`${field}_max`];
+          if (low != null && high != null) row[key + "_range"] = [low, high];
+          row[key + "_count"] = m.sample_count;
+          row[key + "_seconds"] = m.interval_seconds;
+        }
+      }
       timelineMap.set(ts, row);
     });
     return [...timelineMap.values()].sort((a, b) => a.ts - b.ts);
@@ -210,12 +220,12 @@ export default function Dashboard() {
   const periodLabel = hours === 0 ? "all time" : hours < 24 ? `${hours}h` : `${hours / 24}d`;
 
   // Plain function (not a nested component) so Recharts sees <ReferenceDot>
-  // as direct children of <LineChart>.
+  // as direct children of <ComposedChart>.
   const renderAnomalyDots = (field: "cpu" | "ram") =>
     filteredAnomalies.map((a) => (
       <ReferenceDot
         key={`${a.id}-${field}`}
-        x={interval ? parseTs(a.timestamp) : toBucket(a.timestamp)}
+        x={parseTs(a.timestamp)}
         y={field === "cpu" ? a.cpu : a.ram}
         r={5}
         fill="#f87171"
@@ -224,9 +234,16 @@ export default function Dashboard() {
       />
     ));
 
+  const hasArchive = metrics?.some(m => m.interval_seconds);
+  const renderRanges = (field: "cpu" | "ram") => hasArchive && displayedDevices.map(dev => (
+    <Area key={dev} dataKey={`${dev}__${field}_range`} fill={deviceColorMap[dev]}
+      fillOpacity={0.15} stroke="none" isAnimationActive={false} tooltipType="none" />
+  ));
+
   const deviceLegend = !overview && (
     <ul aria-label="Devices" className="mt-2 flex max-h-28 flex-wrap justify-center gap-x-2 gap-y-1 overflow-y-auto text-[11px]">
       <li><AnomalyLegend /></li>
+      {hasArchive && <li>Shading shows min–max</li>}
       {displayedDevices.map(name => (
         <li key={name} className="flex items-center gap-1" style={{ color: deviceColorMap[name] }}>
           <span aria-hidden="true" className="h-0.5 w-3 bg-current" />{name}
@@ -349,19 +366,20 @@ export default function Dashboard() {
                 ) : (
                   <ChartZoom zoom={zoom} key={period} extent={[chartData[0].ts, data?.chart_end ?? chartData[chartData.length - 1].ts]}>{domain => (
                   <ResponsiveContainer width="100%" height={340}>
-                    <LineChart data={chartData} margin={{ top: 4, right: 4, bottom: 0, left: -22 }}>
+                    <ComposedChart data={chartData} margin={{ top: 4, right: 4, bottom: 0, left: -22 }}>
                       <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.05)" />
                       <ZoomPlotBounds />
                       <AnomalyStrip intervals={anomalyIntervals} domain={domain} />
                       <XAxis {...xAxisProps} domain={domain} allowDataOverflow />
                       <YAxis domain={[0, 100]} tick={{ fontSize: 10, fill: "#475569" }} tickLine={false} axisLine={false} />
                       <Tooltip content={<ChartTooltip intervals={anomalyIntervals} anomalies={filteredAnomalies} />} />
+                      {renderRanges("cpu")}
                       {displayedDevices.map((dev) => (
                         <Line key={`${dev}__cpu`} type="monotone" dataKey={`${dev}__cpu`} name={`${dev}__cpu`}
-                          stroke={deviceColorMap[dev]} strokeWidth={1.5} dot={false} activeDot={{ r: 3 }} connectNulls />
+                          stroke={deviceColorMap[dev]} strokeWidth={1.5} dot={chartData.length === 1} activeDot={{ r: 3 }} connectNulls />
                       ))}
                       {renderAnomalyDots("cpu")}
-                    </LineChart>
+                    </ComposedChart>
                   </ResponsiveContainer>
                   )}</ChartZoom>
                 )}
@@ -386,19 +404,20 @@ export default function Dashboard() {
                 ) : (
                   <ChartZoom zoom={zoom} key={period} extent={[chartData[0].ts, data?.chart_end ?? chartData[chartData.length - 1].ts]}>{domain => (
                   <ResponsiveContainer width="100%" height={340}>
-                    <LineChart data={chartData} margin={{ top: 4, right: 4, bottom: 0, left: -22 }}>
+                    <ComposedChart data={chartData} margin={{ top: 4, right: 4, bottom: 0, left: -22 }}>
                       <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.05)" />
                       <ZoomPlotBounds />
                       <AnomalyStrip intervals={anomalyIntervals} domain={domain} />
                       <XAxis {...xAxisProps} domain={domain} allowDataOverflow />
                       <YAxis domain={[0, 100]} tick={{ fontSize: 10, fill: "#475569" }} tickLine={false} axisLine={false} />
                       <Tooltip content={<ChartTooltip intervals={anomalyIntervals} anomalies={filteredAnomalies} />} />
+                      {renderRanges("ram")}
                       {displayedDevices.map((dev) => (
                         <Line key={`${dev}__ram`} type="monotone" dataKey={`${dev}__ram`} name={`${dev}__ram`}
-                          stroke={deviceColorMap[dev]} strokeWidth={1.5} dot={false} activeDot={{ r: 3 }} connectNulls />
+                          stroke={deviceColorMap[dev]} strokeWidth={1.5} dot={chartData.length === 1} activeDot={{ r: 3 }} connectNulls />
                       ))}
                       {renderAnomalyDots("ram")}
-                    </LineChart>
+                    </ComposedChart>
                   </ResponsiveContainer>
                   )}</ChartZoom>
                 )}

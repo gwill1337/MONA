@@ -18,17 +18,25 @@ export function ChartTooltip({ active, payload, label, anomalies, intervals }: {
       <p className="text-[10px] text-slate-400 mb-2 font-mono">
         {Number.isFinite(ts) ? new Date(ts).toLocaleString("ru-RU") : String(label)}
       </p>
-      {payload.map((e: any) => (
-        <div key={e.dataKey} className="flex items-center gap-2 mb-1">
-          <span className="w-2 h-2 rounded-full shrink-0" style={{ background: e.color }} />
-          <span className="text-xs text-slate-300 flex-1 font-mono truncate max-w-27.5">
-            {String(e.name).replace(/__cpu|__ram/, "")}
-          </span>
-          <span className="text-xs font-mono font-semibold text-white">
-            {typeof e.value === "number" ? e.value.toFixed(1) : e.value}%
-          </span>
-        </div>
-      ))}
+      {payload.filter(e => typeof e.value === "number").map(e => {
+        const range = e.payload[e.dataKey + "_range"];
+        const seconds = e.payload[e.dataKey + "_seconds"];
+        return <div key={e.dataKey}>
+          <div className="flex items-center gap-2 mb-1">
+            <span className="w-2 h-2 rounded-full shrink-0" style={{ background: e.color }} />
+            <span className="text-xs text-slate-300 flex-1 font-mono truncate max-w-27.5">
+              {String(e.name).replace(/__cpu|__ram/, "")}
+            </span>
+            <span className="text-xs font-mono font-semibold text-white">
+              {range && "Avg "}{e.value.toFixed(1)}%
+            </span>
+          </div>
+          {range && <div className="mb-2 text-xs text-slate-300">
+            <p>Min {range[0].toFixed(1)}% · Max {range[1].toFixed(1)}%</p>
+            <p>Until {new Date(ts + seconds * 1000).toLocaleString("ru-RU")} · {e.payload[e.dataKey + "_count"]} samples</p>
+          </div>}
+        </div>;
+      })}
       {interval && <p className="text-xs text-red-300">{intervalLabel(interval)}</p>}
       {matching.length > 0 && (
         <div className="mt-2 pt-2 border-t border-slate-700/50 space-y-1">
