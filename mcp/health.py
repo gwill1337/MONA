@@ -32,6 +32,15 @@ def get_mona_health() -> str:
                 "status": "healthy" if response.is_success else "unhealthy",
                 "http_status": response.status_code,
             }
+            if response.is_success:
+                try:
+                    body = response.json()
+                except ValueError:
+                    continue
+                if isinstance(body, dict):
+                    detail = body.get("message") or body.get("detail")
+                    if isinstance(detail, str) and detail:
+                        results[name]["detail"] = detail
         except httpx2.HTTPError:
             results[name] = {
                 "status": "unreachable",

@@ -187,3 +187,21 @@ def test_missing_inputs(call):
     for tool in ("get_anomaly_context", "get_similar_anomalies"):
         assert call(tool, 999) == {"error": "Anomaly not found"}
     assert "error" in call("get_device_metrics", "host", mode="summary")
+
+
+def test_health_reports_optional_details_only_for_successful_probes(monkeypatch):
+    pytest.importorskip("fastmcp")
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / "mcp"))
+    from main import health
+
+    responses = iter([
+        health.httpx2.Response(200, json={"message": "Alive"}),
+        health.httpx2.Response(503, json={"detail": "Internal error"}),
+        health.httpx2.Response(200, text="Prometheus is Healthy."),
+    ])
+    monkeypatch.setattr(health.httpx2, "get", lambda url, timeout: next(responses))
+    result = json.loads(health.get_mona_health())
+    assert result["status"] == "degraded"
+    assert result["services"]["postgres"]["detail"] == "Alive"
+    assert "detail" not in result["services"]["redis"]
+    assert result["services"]["prometheus"] == {"status": "healthy", "http_status": 200}
