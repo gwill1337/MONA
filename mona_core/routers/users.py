@@ -5,7 +5,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from mona_core.db import Users
+from mona_core.db.tables import Users
 from mona_core.schemas.auth import UserSession
 from mona_core.schemas.common import MessageResponse
 from mona_core.schemas.users import ChangePassword, ChangeRole, CreateUser, UserGetOut

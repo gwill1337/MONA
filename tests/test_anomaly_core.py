@@ -11,7 +11,7 @@ from mona_core.detectors.boosting import (
     load_model,
     ram_margin,
 )
-from mona_core.db import Metric
+from mona_core.db.tables import Metric
 from mona_core.detectors.detection import detect
 
 T0 = 1_700_000_000.0  # integer epoch: keeps float arithmetic exact in the tests

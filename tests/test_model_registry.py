@@ -1,7 +1,7 @@
 from sqlalchemy import select
 
 from mona_core.detectors import model_registry
-from mona_core.db import TrainedModel
+from mona_core.db.tables import TrainedModel
 
 
 def _all_ids(db):

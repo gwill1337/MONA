@@ -8,7 +8,8 @@ import httpx2
 from sqlalchemy import select
 
 from mona_core.celery_conf import app
-from mona_core.db import Device, Metric, SessionLocal
+from mona_core.db.session import SessionLocal
+from mona_core.db.tables import Device, Metric
 
 logger = logging.getLogger(__name__)
 

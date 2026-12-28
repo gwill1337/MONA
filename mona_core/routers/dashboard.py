@@ -8,8 +8,8 @@ from pydantic import AwareDatetime, BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from mona_core.db import Anomaly, Metric, MetricAggregate, TrainedModel
-from mona_core.metric_history import history, weighted_mean
+from mona_core.db.metric_history import history, weighted_mean
+from mona_core.db.tables import Anomaly, Metric, MetricAggregate, TrainedModel
 from mona_core.schemas.dashboard import DashboardAnomaly, DashboardMetric, DashboardOut
 from mona_core.schemas.models import ModelInfo
 from mona_core.security import (

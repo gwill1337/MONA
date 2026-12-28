@@ -4,7 +4,8 @@ from server import mcp
 from sqlalchemy import func
 
 from mona_core.analyses import report_query
-from mona_core.db import AgentAnalysis, SessionLocal
+from mona_core.db.session import SessionLocal
+from mona_core.db.tables import AgentAnalysis
 from mona_core.detectors.anomaly_core import as_utc
 
 PAGE_CHARS = 16_000

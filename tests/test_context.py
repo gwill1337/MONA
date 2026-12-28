@@ -10,7 +10,7 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy import create_engine, inspect
 
-from mona_core.db import Anomaly, DetectionState, Metric, TrainedModel
+from mona_core.db.tables import Anomaly, DetectionState, Metric, TrainedModel
 from mona_core.detectors.anomaly_core import TICK, as_utc
 from mona_core.detectors.boosting import DAY, Profile, dump_model
 from mona_core.detectors.context import Context
@@ -356,7 +356,7 @@ def test_change_first_metric_keeps_publication_boundary(db_session, change):
 
 
 def test_reused_name_starts_a_new_device_history(db_session):
-    from mona_core.db import Device
+    from mona_core.db.tables import Device
     from mona_core.detectors.training import train_model_task
 
     db = db_session

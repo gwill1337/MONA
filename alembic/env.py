@@ -9,7 +9,8 @@ from alembic import context
 import os
 import sys
 sys.path.append(os.path.dirname(os.path.dirname(__file__))) 
-from mona_core.db import Base
+from mona_core.db import tables  # noqa: F401 - register models for autogenerate
+from mona_core.db.base import Base
 
 from mona_core.config import settings
 

@@ -9,7 +9,7 @@ from fastapi import FastAPI
 
 from mona_core.agent_tasks import dispatch_analyses
 from mona_core.config import settings
-from mona_core.db import engine
+from mona_core.db.session import engine
 
 logger = logging.getLogger(__name__)
 

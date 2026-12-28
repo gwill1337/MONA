@@ -9,8 +9,9 @@ from sqlalchemy import or_, select, tuple_
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from mona_core.db import Anomaly, Device, SessionLocal
-from mona_core.metric_history import history
+from mona_core.db.metric_history import history
+from mona_core.db.session import SessionLocal
+from mona_core.db.tables import Anomaly, Device
 from mona_core.schemas.metrics import MetricSchema, MetricsOut
 from mona_core.security import (
     get_db,

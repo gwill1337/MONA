@@ -8,7 +8,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from mona_core.config import redis_client, settings
-from mona_core.db import SessionLocal, Users
+from mona_core.db.session import SessionLocal
+from mona_core.db.tables import Users
 from mona_core.schemas.auth import LoginOut, LoginRequest, MeOut, UserSession
 from mona_core.schemas.common import MessageResponse
 

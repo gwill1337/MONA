@@ -10,7 +10,7 @@ from pydantic import SecretStr
 
 from mona_core import agent_tasks, custom_agent
 from mona_core.config import settings
-from mona_core.db import Agent, AgentAnalysis, Anomaly, Metric
+from mona_core.db.tables import Agent, AgentAnalysis, Anomaly, Metric
 
 BASE = "/api/v1/integrations/agents"
 MODELS = BASE + "/custom/models"

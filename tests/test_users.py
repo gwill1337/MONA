@@ -1,6 +1,6 @@
 from sqlalchemy import select
 
-from mona_core.db import Users
+from mona_core.db.tables import Users
 
 class TestUser:
     # ─── GET /api/v1/users ──────────────────────────────────────────────

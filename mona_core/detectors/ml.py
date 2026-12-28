@@ -11,15 +11,15 @@ from sqlalchemy.orm import Session
 from sqlalchemy.sql import FromClause
 
 from mona_core.celery_conf import TASK_EXPIRES_SECONDS, app
-from mona_core.db import (
+from mona_core.db.locks import lock_histories
+from mona_core.db.session import SessionLocal
+from mona_core.db.tables import (
     Anomaly,
     DetectionState,
     Device,
     DeviceProfile,
     Metric,
-    SessionLocal,
     TrainedModel,
-    lock_histories,
 )
 from mona_core.detectors.anomaly_core import TICK, as_utc, fill, grid
 from mona_core.detectors.boosting import DAY, WEEK, Profile, fit_profile, load_model

@@ -8,7 +8,8 @@ import numpy as np
 from sqlalchemy import select
 
 from mona_core.celery_conf import app
-from mona_core.db import Anomaly, Device, Metric, SessionLocal, TrainedModel
+from mona_core.db.session import SessionLocal
+from mona_core.db.tables import Anomaly, Device, Metric, TrainedModel
 from mona_core.detectors import model_registry
 from mona_core.detectors.anomaly_core import (
     TICK,

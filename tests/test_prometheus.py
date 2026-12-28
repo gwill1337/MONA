@@ -5,7 +5,7 @@ import pytest
 from prometheus_client.parser import text_string_to_metric_families
 from sqlalchemy.exc import OperationalError
 
-from mona_core.db import Anomaly, Device, Metric
+from mona_core.db.tables import Anomaly, Device, Metric
 from mona_core.routers import monitoring
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)

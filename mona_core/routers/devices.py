@@ -6,7 +6,7 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from mona_core.db import Device
+from mona_core.db.tables import Device
 from mona_core.schemas.common import MessageResponse
 from mona_core.schemas.devices import DeviceOut, DevicePage
 from mona_core.security import (

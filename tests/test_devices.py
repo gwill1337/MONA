@@ -1,6 +1,6 @@
 from sqlalchemy.orm import Session
 
-from mona_core.db import Device
+from mona_core.db.tables import Device
 
 
 class TestDevices:

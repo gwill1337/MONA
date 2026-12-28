@@ -6,9 +6,10 @@ from server import mcp
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from mona_core.db import Anomaly, Device, SessionLocal
+from mona_core.db.metric_history import history, weighted_mean
+from mona_core.db.session import SessionLocal
+from mona_core.db.tables import Anomaly, Device
 from mona_core.detectors.anomaly_core import as_utc
-from mona_core.metric_history import history, weighted_mean
 
 
 def _parse_time(value: str | None) -> datetime | None:

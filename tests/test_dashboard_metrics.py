@@ -3,7 +3,7 @@ from typing import Any
 
 import pytest
 
-from mona_core.db import Anomaly, Metric
+from mona_core.db.tables import Anomaly, Metric
 
 
 # ─── helpers ────────────────────────────────────────────────────────────────

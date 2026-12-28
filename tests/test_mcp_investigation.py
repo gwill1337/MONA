@@ -5,7 +5,7 @@ from uuid import uuid4
 
 import pytest
 
-from mona_core.db import AgentAnalysis, Anomaly, Device, Metric
+from mona_core.db.tables import AgentAnalysis, Anomaly, Device, Metric
 
 T = datetime(2026, 1, 10, 12, tzinfo=UTC)
 

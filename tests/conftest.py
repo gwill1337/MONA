@@ -15,14 +15,16 @@ os.environ["DATABASE_URL"] = f"sqlite:///{_TEST_DB_PATH}"
 os.environ["REDIS_URL"] = "redis://localhost:6379/15"
 
 
-from mona_core import db as db_module  # noqa: E402
+from mona_core.db.base import Base  # noqa: E402
+from mona_core.db.session import SessionLocal, engine  # noqa: E402
+from mona_core.db.tables import Metric  # noqa: E402
 from mona_core import main as main_module  # noqa: E402
 from mona_core import security as security_module  # noqa: E402
 from mona_core import tasks as tasks_module  # noqa: E402
 from mona_core.routers import health as health_module # noqa: E402
 from mona_core.config import celery_client # noqa: E402
 
-@event.listens_for(db_module.engine, "connect")
+@event.listens_for(engine, "connect")
 def _sqlite_pg_compat(dbapi_conn, _record):
     def to_timestamp(epoch):
         if epoch is None:
@@ -34,31 +36,31 @@ def _sqlite_pg_compat(dbapi_conn, _record):
         "floor", 1, lambda x: None if x is None else math.floor(x), deterministic=True
     )
 
-db_module.engine.dispose()
+engine.dispose()
 
-@event.listens_for(db_module.Metric, "load")
+@event.listens_for(Metric, "load")
 def _metric_load(target, context):
     if target.timestamp and target.timestamp.tzinfo is None:
         target.timestamp = target.timestamp.replace(tzinfo=UTC)
 
 @pytest.fixture(scope="session", autouse=True)
 def _create_schema():
-    db_module.Base.metadata.create_all(db_module.engine)
+    Base.metadata.create_all(engine)
     yield
-    db_module.Base.metadata.drop_all(db_module.engine)
+    Base.metadata.drop_all(engine)
 
 
 @pytest.fixture(autouse=True)
 def _clean_tables():
-    with db_module.engine.begin() as conn:
-        for table in reversed(db_module.Base.metadata.sorted_tables):
+    with engine.begin() as conn:
+        for table in reversed(Base.metadata.sorted_tables):
             conn.execute(table.delete())
     yield
 
 
 @pytest.fixture()
 def db_session():
-    session = db_module.SessionLocal()
+    session = SessionLocal()
     try:
         yield session
     finally:
@@ -141,7 +143,7 @@ def make_user(db_session):
         def test_x(self, make_user):
             admin = make_user(username="alice", password="secret123", role="admin")
     """
-    from mona_core.db import Users
+    from mona_core.db.tables import Users
  
     def _make(username="testuser", password="testpass123", role="user"):
         user = Users(username=username, role=role)
@@ -267,7 +269,7 @@ def patch_prometheus_client(monkeypatch, make_prometheus_client):
 @pytest.fixture()
 def make_device(db_session):
     """Factory fixture: creates a Device row directly in the DB (bypassing the API)."""
-    from mona_core.db import Device
+    from mona_core.db.tables import Device
 
     def _make(name="switch-me", ip="10.0.0.5", is_active=True):
         dev = Device(ip=ip, name=name, is_active=is_active)
@@ -290,7 +292,7 @@ def trained_model_bytes():
 @pytest.fixture()
 def make_trained_model(db_session):
     from datetime import UTC, datetime
-    from mona_core.db import TrainedModel
+    from mona_core.db.tables import TrainedModel
 
     def _make(
         model_data=b"x",

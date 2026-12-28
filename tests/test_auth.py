@@ -2,7 +2,7 @@ import pytest
 from pydantic import ValidationError
 
 from mona_core.config import Settings, settings
-from mona_core.db import Users
+from mona_core.db.tables import Users
 
 
 @pytest.mark.parametrize(

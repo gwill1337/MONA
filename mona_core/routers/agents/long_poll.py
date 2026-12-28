@@ -5,7 +5,8 @@ from uuid import UUID
 from fastapi import HTTPException, Query, Request, Response, status
 from sqlalchemy import func, select
 
-from mona_core.db import Anomaly, SessionLocal
+from mona_core.db.session import SessionLocal
+from mona_core.db.tables import Anomaly
 from mona_core.routers.agents.crud import AGENT, AGENTS, require_agent
 from mona_core.schemas.agent import AgentOut, AgentPollResponse
 from mona_core.schemas.anomalies import AnomalySchema

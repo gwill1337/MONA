@@ -1,6 +1,6 @@
 from sqlalchemy.orm import Session
 
-from mona_core.db import TrainedModel
+from mona_core.db.tables import TrainedModel
 
 class TestModel:
     def test_model_info_no_model(self, client, mock_user_auth):

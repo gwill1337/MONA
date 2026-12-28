@@ -4,7 +4,7 @@ import pytest
 
 import mona_core.tasks as tasks
 from mona_core.detectors import training
-from mona_core.db import Anomaly, Device, Metric, TrainedModel
+from mona_core.db.tables import Anomaly, Device, Metric, TrainedModel
 
 
 @pytest.mark.parametrize("exporter", ["linux", "windows"])

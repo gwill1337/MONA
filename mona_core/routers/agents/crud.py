@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from mona_core import custom_agent, webhook_delivery
 from mona_core.analyses import report_query, save_analysis
 from mona_core.config import redis_client
-from mona_core.db import Agent, Anomaly
+from mona_core.db.tables import Agent, Anomaly
 from mona_core.schemas.agent import (
     AgentCreate,
     AgentModels,

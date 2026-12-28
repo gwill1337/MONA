@@ -6,7 +6,8 @@ from sqlalchemy import func, select
 
 from mona_core.detectors import model_registry as registry
 from mona_core.config import celery_client
-from mona_core.db import SessionLocal, TrainedModel
+from mona_core.db.session import SessionLocal
+from mona_core.db.tables import TrainedModel
 
 logger = logging.getLogger(__name__)
 

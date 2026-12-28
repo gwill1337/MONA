@@ -1,7 +1,7 @@
 import itertools
 from datetime import UTC, datetime, timedelta
 
-from mona_core.db import Anomaly
+from mona_core.db.tables import Anomaly
 
 
 class TestAnomalies:

@@ -13,7 +13,7 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy import create_engine, inspect
 
-from mona_core.db import AgentAnalysis, Anomaly, ApiKey, Device, Metric
+from mona_core.db.tables import AgentAnalysis, Anomaly, ApiKey, Device, Metric
 
 
 def issue(client, **options):

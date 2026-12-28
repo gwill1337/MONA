@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 
-from mona_core.db import Agent, Anomaly, Metric
+from mona_core.db.tables import Agent, Anomaly, Metric
 from mona_core.routers.agents import crud, long_poll
 
 BASE = "/api/v1/integrations/agents"

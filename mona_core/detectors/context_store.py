@@ -6,7 +6,7 @@ from typing import Literal
 
 import numpy as np
 
-from mona_core.db import DetectionState
+from mona_core.db.tables import DetectionState
 from mona_core.detectors.anomaly_core import TICK, as_utc
 from mona_core.detectors.context import Context, Record, State
 from mona_core.detectors.context_windows import KEEP

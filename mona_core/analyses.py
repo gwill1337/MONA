@@ -4,7 +4,7 @@ from sqlalchemy import Select, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from mona_core.db import Agent, AgentAnalysis
+from mona_core.db.tables import Agent, AgentAnalysis
 
 
 def report_query(

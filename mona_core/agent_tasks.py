@@ -14,7 +14,8 @@ from mona_core.analyses import save_analysis
 from mona_core.celery_conf import app
 from mona_core.config import settings
 from mona_core.custom_agent import AgentError, analyze, stored_key
-from mona_core.db import Agent, AgentAnalysis, Anomaly, SessionLocal
+from mona_core.db.session import SessionLocal
+from mona_core.db.tables import Agent, AgentAnalysis, Anomaly
 from mona_core.schemas.anomalies import AnomalySchema
 
 logger = logging.getLogger(__name__)

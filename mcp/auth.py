@@ -5,7 +5,8 @@ from fastmcp.server.auth import AccessToken, AuthContext, TokenVerifier
 from sqlalchemy import select, update
 from starlette.concurrency import run_in_threadpool
 
-from mona_core.db import ApiKey, SessionLocal
+from mona_core.db.session import SessionLocal
+from mona_core.db.tables import ApiKey
 
 
 class ApiKeyVerifier(TokenVerifier):

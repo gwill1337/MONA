@@ -11,7 +11,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from pydantic import SecretStr
 
 from mona_core.config import settings
-from mona_core.db import Agent
+from mona_core.db.tables import Agent
 from mona_core.schemas.agent import AgentModels, AnalysisCreate
 from mona_core.schemas.anomalies import AnomalySchema
 

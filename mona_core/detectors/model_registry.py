@@ -3,7 +3,7 @@ from typing import Any, cast
 from sqlalchemy import CursorResult, delete, select, update
 from sqlalchemy.orm import Session
 
-from mona_core.db import TrainedModel
+from mona_core.db.tables import TrainedModel
 
 USER = "user"
 

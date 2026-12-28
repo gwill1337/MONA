@@ -7,7 +7,7 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy import create_engine, inspect, select
 
-from mona_core.db import AgentAnalysis, Anomaly, Metric
+from mona_core.db.tables import AgentAnalysis, Anomaly, Metric
 
 BASE = "/api/v1/integrations/agents"
 REPORTS = "/api/v1/agent-analyses"

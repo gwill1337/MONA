@@ -9,8 +9,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from mona_core.config import Settings
-from mona_core.db import Base, Metric, MetricAggregate
-from mona_core.rotation import ROTATION_LOCK, run_rotation
+from mona_core.db.base import Base
+from mona_core.db.rotation import ROTATION_LOCK, run_rotation
+from mona_core.db.tables import Metric, MetricAggregate
 
 TODAY = date(2026, 1, 1)
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
@@ -242,7 +243,7 @@ def test_postgres_api_after_rotation(pg):
 
 
 def test_checkpoint_survives_rotation(pg, monkeypatch):
-    from mona_core.db import DetectionState
+    from mona_core.db.tables import DetectionState
     from mona_core.detectors import ml
 
     cfg = Settings(metrics_rotation_enabled=True)
