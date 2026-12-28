@@ -173,3 +173,28 @@ variable "webhook_urls" {
   type        = list(string)
   default     = null
 }
+
+variable "metrics_rotation_enabled" {
+  type    = bool
+  default = false
+}
+
+variable "metrics_raw_days" {
+  type    = number
+  default = 30
+}
+
+variable "metrics_5m_days" {
+  type    = number
+  default = 90
+}
+
+variable "metrics_30m_days" {
+  type    = number
+  default = 180
+}
+
+variable "metrics_retention_days" {
+  type    = number
+  default = 0
+}

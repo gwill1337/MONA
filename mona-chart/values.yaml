@@ -1,4 +1,11 @@
 ---
+metricsRotation:
+  enabled: false
+  rawDays: 30
+  fiveMinuteDays: 90
+  thirtyMinuteDays: 180
+  retentionDays: 0
+
 customAgent:
   # Optional Secret containing CUSTOM_AGENT_ENCRYPTION_KEY.
   existingSecret: "mona-agent-credentials"

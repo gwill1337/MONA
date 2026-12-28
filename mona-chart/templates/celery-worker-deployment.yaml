@@ -83,6 +83,7 @@ spec:
             - "--concurrency=1"
             {{- end }}
           env:
+            {{- include "mona.metricsEnv" . | nindent 12 }}
             {{- if eq $queue "ml" }}
             {{- include "mona.customAgentEnv" . | nindent 12 }}
             {{- end }}

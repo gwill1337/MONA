@@ -104,3 +104,20 @@ http://prometheus-main-metrics.{{ .Release.Namespace }}.svc:{{ .Values.prometheu
 {{- define "mona.prometheusClusterRole" -}}
 {{- printf "%s-%s-prometheus-discovery" .Release.Namespace .Release.Name | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
+
+{{- define "mona.metricsEnv" -}}
+{{- $m := .Values.metricsRotation -}}
+{{- if not (and (ge (int $m.rawDays) 7) (lt (int $m.rawDays) (int $m.fiveMinuteDays)) (lt (int $m.fiveMinuteDays) (int $m.thirtyMinuteDays)) (or (eq (int $m.retentionDays) 0) (gt (int $m.retentionDays) (int $m.thirtyMinuteDays)))) }}
+{{- fail "Require 7 <= rawDays < fiveMinuteDays < thirtyMinuteDays and retentionDays either zero or greater than thirtyMinuteDays" }}
+{{- end }}
+- name: METRICS_ROTATION_ENABLED
+  value: {{ $m.enabled | quote }}
+- name: METRICS_RAW_DAYS
+  value: {{ $m.rawDays | quote }}
+- name: METRICS_5M_DAYS
+  value: {{ $m.fiveMinuteDays | quote }}
+- name: METRICS_30M_DAYS
+  value: {{ $m.thirtyMinuteDays | quote }}
+- name: METRICS_RETENTION_DAYS
+  value: {{ $m.retentionDays | quote }}
+{{- end -}}

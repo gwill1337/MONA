@@ -94,6 +94,7 @@ spec:
           resources:
             {{- toYaml .Values.fastapi.resources | nindent 12 }}
           env:
+            {{- include "mona.metricsEnv" . | nindent 12 }}
             {{- include "mona.customAgentEnv" . | nindent 12 }}
             - name: APP_MODE
               value: {{ .Values.web.mode | quote }}

@@ -165,6 +165,13 @@ resource "helm_release" "mona_app" {
         nodeName      = "${kind_cluster.mona_cluster.name}-control-plane"
         secureCookies = var.secure_cookies
       }
+      metricsRotation = {
+        enabled          = var.metrics_rotation_enabled
+        rawDays          = var.metrics_raw_days
+        fiveMinuteDays   = var.metrics_5m_days
+        thirtyMinuteDays = var.metrics_30m_days
+        retentionDays    = var.metrics_retention_days
+      }
       customAgent = {
         urls        = var.custom_agent_urls
         webhookUrls = var.webhook_urls

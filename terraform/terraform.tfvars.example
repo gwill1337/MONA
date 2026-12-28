@@ -10,6 +10,13 @@ https_port     = 443
 app_host       = ""   # optional LAN DNS name, e.g. "mona.home.arpa"
 secure_cookies = null # automatic, true forces Secure, false disables it
 
+# Daily metric rotation. Set retention to 0 to keep hourly history.
+metrics_rotation_enabled = false
+metrics_raw_days         = 30
+metrics_5m_days          = 90
+metrics_30m_days         = 180
+metrics_retention_days   = 0
+
 # Limiter settings.
 max_attempts = 5
 lockout_seconds = 300

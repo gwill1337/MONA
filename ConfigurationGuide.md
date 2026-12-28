@@ -153,6 +153,47 @@ To return to host-only access, set `APP_MODE=local`, remove `APP_BIND` and `APP_
 
 MONA v2 runs the hybrid detector automatically. Remove the v1 window, minimum point, contamination and score threshold settings. Run the Alembic upgrade before starting v2 workers. Saved v1 models are archived. See [detection and training](README.md#how-anomaly-detection-works).
 
+## Metric history
+
+Fresh PostgreSQL databases use a BRIN index on `metrics.timestamp` and the
+existing B-tree on `(device, timestamp)`. Both work with rotation disabled.
+
+| Compose variable | Terraform variable | Helm key under `metricsRotation` | Default |
+| --- | --- | --- | --- |
+| `METRICS_ROTATION_ENABLED` | `metrics_rotation_enabled` | `enabled` | `false` |
+| `METRICS_RAW_DAYS` | `metrics_raw_days` | `rawDays` | 30 |
+| `METRICS_5M_DAYS` | `metrics_5m_days` | `fiveMinuteDays` | 90 |
+| `METRICS_30M_DAYS` | `metrics_30m_days` | `thirtyMinuteDays` | 180 |
+| `METRICS_RETENTION_DAYS` | `metrics_retention_days` | `retentionDays` | 0 |
+
+To enable rotation, set `METRICS_ROTATION_ENABLED=true` in `.env`
+(`dev/.env.dev` for development) or `metrics_rotation_enabled = true` in
+`terraform.tfvars`. Recreate the API, workers and Beat with the same settings.
+Set the flag to `false` and recreate them to stop future rotations and expiry.
+The dashboard and API continue to read stored intervals.
+
+**Back up data before enabling rotation.** At 03:00 UTC Celery Beat sends
+`tasks.rotate_metrics` to the existing ML queue. The first run processes
+the backlog one UTC day per transaction. Later runs handle newly eligible
+days, missed runs and late samples. The worker needs a direct PostgreSQL
+connection or session pooling for its advisory lock.
+
+The defaults keep today and the previous 30 complete UTC days at original
+resolution. Older samples keep 5-minute intervals through day 90, 30-minute
+intervals through day 180 and hourly intervals thereafter. Set the three
+age thresholds in increasing order, starting at 7 days or more for training.
+Zero keeps hourly history indefinitely. A positive retention limit must
+exceed the last threshold. For example, 365 expires days older than one year.
+
+Each interval stores CPU and RAM means, minima, maxima and a sample count.
+Increasing the windows or disabling rotation cannot recover discarded samples,
+the exact time of a peak or the original sequence for a full detector replay.
+MONA preserves original rows linked to anomalies, profiles and checkpoints
+even after expiry. It defers pending detector history until a valid checkpoint
+covers it. Check the worker logs for processed days, input counts and runtime.
+PostgreSQL can reuse freed space after vacuuming, so the database file may
+not immediately shrink.
+
 ## Configuration `terraform.tfvars`
 
 ### Web access with kind

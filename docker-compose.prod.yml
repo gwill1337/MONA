@@ -1,5 +1,13 @@
 # vars
+x-metrics-env: &metrics-env
+  METRICS_ROTATION_ENABLED: "${METRICS_ROTATION_ENABLED:-false}"
+  METRICS_RAW_DAYS: "${METRICS_RAW_DAYS:-30}"
+  METRICS_5M_DAYS: "${METRICS_5M_DAYS:-90}"
+  METRICS_30M_DAYS: "${METRICS_30M_DAYS:-180}"
+  METRICS_RETENTION_DAYS: "${METRICS_RETENTION_DAYS:-0}"
+
 x-celery-env: &celery-env
+  <<: *metrics-env
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
   POSTGRES_USER: ${POSTGRES_USER:-myuser}
   POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
@@ -61,6 +69,7 @@ services:
       redis:
         condition: service_healthy
     environment:
+      <<: *metrics-env
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       UV_NO_CACHE: "1"
       WEBHOOK_URLS:
@@ -210,6 +219,7 @@ services:
       redis:
         condition: service_healthy
     environment:
+      <<: *metrics-env
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       POSTGRES_USER: ${POSTGRES_USER:-myuser}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
