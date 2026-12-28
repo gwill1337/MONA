@@ -25,7 +25,7 @@ const SECTIONS = [
   { id: "exporters", label: "Other exporters" },
   { id: "connect", label: "Connect a device" },
   { id: "links", label: "Links and ports" },
-  { id: "ml", label: "Hybrid detection" },
+  { id: "ml", label: "MONA Hybrid" },
   { id: "modes", label: "Auto and Manual" },
   { id: "thresholds", label: "Detection rules and scores" },
   { id: "ops", label: "Troubleshooting" },
@@ -77,13 +77,15 @@ const LINKS: LinkRow[] = [
   { name: "Web UI", note: "Admin panel", port: 30081, path: "/", terraform: true, compose: true },
   { name: "Dashboard", note: "Metrics and anomalies", port: 30081, path: "/dashboard", terraform: true, compose: true },
   { name: "Userboard", port: 30081, path: "/userboard", terraform: true, compose: true },
+  { name: "Integrations", note: "Agents and webhooks", port: 30081, path: "/integrations", terraform: true, compose: true },
+  { name: "Agent Reports", note: "Saved analyses", port: 30081, path: "/integrations/reports", terraform: true, compose: true },
   { name: "MCP settings", note: "Manage API keys", port: 30081, path: "/mcp", terraform: true, compose: true },
   { name: "MCP server", note: "SSE endpoint for agents", port: 30082, path: "/sse", terraform: true, compose: true },
   { name: "Swagger", note: "Interactive API reference", port: 30080, path: "/docs", terraform: true, compose: true },
   { name: "Prometheus, devices", note: "Targets scraped by MONA", port: 30391, path: "/", terraform: true, compose: true },
   { name: "Metrics", note: "FastAPI /metrics", port: 30080, path: "/metrics", terraform: true, compose: true },
   { name: "Grafana", note: "Dashboards and Loki logs", port: 30300, path: "/", terraform: true, compose: false },
-  { name: "Prometheus, cluster", note: "Pods and nodes", port: 30091, path: "/", terraform: true, compose: false },
+  { name: "Prometheus, cluster", note: "Infrastructure and anomaly alerts", port: 30091, path: "/", terraform: true, compose: false },
 ];
 
 // ─── Exporters data ──────────────────────────────────────────────────────────
@@ -112,16 +114,20 @@ const POINT_PATH = [
     body: "The ML worker aligns readings to 30-second intervals and examines overlapping one-hour windows. A measured zero counts as data. Missing readings stay marked as gaps and cannot start an episode.",
   },
   {
-    title: "Detect patterns with Shape",
-    body: "New devices start with the Shape algorithm. MONA checks for sustained CPU pressure, gradual climbs and repeated rebounds. For RAM, it checks lasting jumps and uses a built-in model to identify growth over time.",
+    title: "Check CPU and RAM separately",
+    body: "MONA Shape looks for sustained CPU pressure, gradual climbs and repeated rebounds. MONA Trend checks for lasting jumps in RAM usage and uses a built-in model to identify growth over time.",
   },
   {
     title: "Learn each device’s usual load",
-    body: "After seven days, Auto trains separate gradient boosting classifiers for CPU and RAM using historical windows and copies with simulated incidents. Recurring peaks within 45 minutes of the same time on at least three days help MONA recognize routine workloads.",
+    body: "After seven full days, Auto tries to train MONA Adaptive GB for each device. It trains separate gradient boosting classifiers for CPU and RAM using historical windows and copies with simulated incidents. Peaks within 45 minutes of the same time on at least three days help identify routine workloads.",
+  },
+  {
+    title: "Compare with the device’s history",
+    body: "In both Auto and Manual, MONA Hybrid checks for prolonged CPU pressure and compares recurring jobs with earlier runs that recovered. When RAM usage is usually high, it checks for critical pressure or a departure from that baseline.",
   },
   {
     title: "Record an episode",
-    body: "A signal from either resource can open an episode. The worker saves the readings, score and reasons in PostgreSQL. The dashboard reads episodes through FastAPI, and AI agents can query them through the MCP server.",
+    body: "A signal from either resource can open an episode. PostgreSQL stores the episode and a checkpoint for the device. Workers resume after a restart and rebuild affected histories after late readings. The dashboard and MCP tools can retrieve the recorded episodes.",
   },
 ];
 
@@ -133,8 +139,8 @@ const MODE_ROWS = [
   },
   {
     label: "When training runs",
-    auto: "After seven full days. If data is sparse, Shape stays active and MONA retries daily with a new seven-day window.",
-    manual: "When an admin requests training. MONA excludes known anomalies, five minutes on either side and adjacent periods of high usage.",
+    auto: "After seven full days. If data is sparse, MONA Shape and MONA Trend stay active while training retries daily with a new seven-day window.",
+    manual: "When an admin requests training. MONA excludes five minutes on either side of recorded openings and contiguous high usage around them.",
   },
   {
     label: "Storage",
@@ -162,23 +168,33 @@ const MODEL_ENDPOINTS = [
 const THRESHOLDS = [
   {
     key: "CPU",
-    title: "Shape",
-    body: "Shape requires two consecutive qualifying readings and checks how usage changes. A single brief spike is insufficient. Sustained saturation, gradual climbs or repeated rebounds can trigger detection.",
+    title: "MONA Shape",
+    body: "Two consecutive readings must qualify. A single brief spike is insufficient. Sustained saturation, gradual climbs or repeated rebounds can trigger detection.",
   },
   {
     key: "CPU",
-    title: "Adaptive GB",
+    title: "MONA Adaptive GB",
     body: "The device model evaluates pressure across multiple time windows. MONA checks for persistent or unusual activity and filters recurring loads such as a daily batch job.",
   },
   {
+    key: "CPU",
+    title: "MONA Hybrid",
+    body: "Context keeps base CPU signals and can add one signal per run for a sustained jump, a long plateau or persistent readings at 100%. Similar jobs that previously recovered can delay this extra signal.",
+  },
+  {
     key: "RAM",
-    title: "Shape",
+    title: "MONA Trend",
     body: "A lasting jump or sustained memory pressure must also show growth across several intervals or reach a five-minute average of at least 95.5%.",
   },
   {
     key: "RAM",
-    title: "Adaptive GB",
-    body: "The model must flag the pattern. MONA also requires growth across several intervals or a five-minute average of at least 98%. A sudden jump that levels off below 98% can go undetected.",
+    title: "MONA Adaptive GB",
+    body: "The model must flag the pattern. The base decision also requires growth across several intervals or a five-minute average of at least 98%.",
+  },
+  {
+    key: "RAM",
+    title: "MONA Hybrid",
+    body: "With at least 24 prior readings and a reference mean of 84% or more, Context replaces the base RAM decision. It checks for critical pressure first. With enough history it also checks for a sustained shift, smooth growth or unusually large repeated fluctuations.",
   },
 ];
 
@@ -693,7 +709,8 @@ export default function Docs() {
                 <P>
                   The device Prometheus server supplies CPU and RAM metrics.
                   The Terraform deployment also runs a separate Prometheus
-                  instance for cluster nodes and pods.
+                  instance that monitors infrastructure and reads anomaly
+                  metrics from <Code>/metrics</Code> every 15 seconds.
                 </P>
                 <Callout title="Grafana access">
                   Sign in as <Code>admin</Code> using the{" "}
@@ -701,11 +718,11 @@ export default function Docs() {
                 </Callout>
               </Section>
 
-              {/* 6 ─ Hybrid detection */}
+              {/* 6 ─ MONA Hybrid */}
               <Section
                 id="ml"
-                title="Hybrid detection"
-                lead="MONA Hybrid starts with Shape and switches to Adaptive Gradient Boosting when a trained profile is available. Training and detection run locally on Celery workers."
+                title="MONA Hybrid"
+                lead="MONA Hybrid starts with MONA Shape for CPU and MONA Trend for RAM. When a trained profile applies to a device, MONA Adaptive GB evaluates both resources. Training and detection run locally on Celery workers."
               >
                 <Callout title="Upgrading from MONA v1">
                   Stop the old workers and scheduler, back up PostgreSQL and run{" "}
@@ -795,7 +812,7 @@ export default function Docs() {
               <Section
                 id="thresholds"
                 title="Detection rules and scores"
-                lead="MONA evaluates CPU and RAM separately. Each detector combines the pattern of recent readings with checks for sustained pressure or growth."
+                lead="MONA evaluates CPU and RAM separately. The percentage thresholds below apply to individual checks. Context runs before and after a device profile becomes available."
               >
                 <dl className="divide-y divide-white/10 rounded-xl border border-white/10 bg-white/1">
                   {THRESHOLDS.map((t) => (
@@ -837,6 +854,32 @@ export default function Docs() {
                   around the opening time. Check for scheduled jobs, deployments
                   or a workload change that could explain the pressure.
                 </Callout>
+                <H3>Reading older metrics</H3>
+                <P>
+                  Metric rotation is off by default. When enabled with the
+                  default settings, MONA keeps raw readings for today and the
+                  previous 30 full UTC days. Older points summarize 5, 30 or
+                  60 minutes. The chart shows the average, range and number
+                  of readings in each interval.
+                </P>
+                <P>
+                  MONA keeps the original reading that opened each anomaly.
+                  Nearby readings may already be grouped. An interval timestamp
+                  marks its start, so the exact time of a peak may be unknown.
+                </P>
+                <H3>Anomaly alerts</H3>
+                <P>
+                  Cluster Prometheus groups alerts by device. A new detection
+                  stays visible for three minutes and a confirmation for eight
+                  minutes. Either can keep the alert active. Nearby episodes
+                  can share one alert. Its description includes the reasons and
+                  their five-minute averages when available.
+                </P>
+                <P>
+                  Telegram displays <Code>ALERT CLOSED</Code> when the alert ends.
+                  Check fresh CPU and RAM readings to confirm recovery. An
+                  interruption in monitoring can also end the alert.
+                </P>
               </Section>
 
               {/* 9 ─ Troubleshooting */}
@@ -884,6 +927,16 @@ export default function Docs() {
                         Check the ML worker logs and confirm that fresh CPU and RAM
                         readings arrive together. Brief spikes may end before
                         they meet the detection rules.
+                      </Td>
+                    </tr>
+                    <tr>
+                      <RowTh>Episode recorded but no alert</RowTh>
+                      <Td>
+                        Check the FastAPI target in cluster Prometheus and query{" "}
+                        <Code>mona_anomaly_collection_success</Code>. A value of
+                        1 means the database query succeeded. Check the{" "}
+                        <Code>MonaAnomalyDetected</Code> rule and Alertmanager
+                        receiver. Compose requires separate alerting services.
                       </Td>
                     </tr>
                     <tr>
