@@ -224,11 +224,21 @@ tokens, configure the same [encryption key](docs/custom-agent.md#mona-running-in
 on both services. See the [Kubernetes Secret instructions](docs/custom-agent.md#mona-running-in-kind-with-helm)
 for Helm deployments.
 
-A webhook receives a JSON POST with `prompt` and `anomaly`. The test event
-uses device `MONA-test` and ID `0`. A 2xx response within five seconds
-indicates success. Automatic delivery attempts start a cooldown per
-integration and device. Set it to zero to allow every new episode.
-Failed attempts are logged without automatic retries.
+A webhook receives a JSON POST with `prompt` and `anomaly`. Each request has
+a five-second timeout. Any 2xx response indicates success. **Send test**
+makes one request with device `MONA-test` and ID `0`.
+
+For automatic delivery, the worker retries temporary DNS failures, refused
+connections, connection timeouts and HTTP 429. It waits 5, 10 and 20 seconds
+before successive retries. A longer `Retry-After` on a 429 takes precedence.
+The worker stops if another five-second request would exceed 60 seconds
+from the first attempt, the webhook is disabled or its URL changes.
+Other failures stop delivery. After a read timeout, a dropped connection
+or a 5xx response, the receiver may already have acted on the POST.
+
+Only the first automatic attempt starts the cooldown for that integration
+and device. Retries leave it unchanged. Set cooldown to zero to allow every
+new episode.
 
 Saved agent reports are visible to signed-in users and read-enabled MCP
 keys. Review what a CLI can include from local files before enabling report
