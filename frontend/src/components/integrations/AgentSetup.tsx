@@ -62,7 +62,18 @@ export function AgentSetup({ provider }: { provider: string }) {
                     <ol className="mt-2 list-decimal space-y-1 border-t border-white/10 pt-3 pb-2 pl-7 leading-relaxed text-zinc-300 marker:text-zinc-500">
                         {bridge ? <>
                             <li>Install the agent’s CLI and sign in on your machine.</li>
-                            <li>From the MONA project directory, run the command above.</li>
+                            {runner === "Python 3" && (
+                                <li>
+                                    With Python 3.13 or later, run{" "}
+                                    <code className="select-all text-xs text-zinc-200 [overflow-wrap:anywhere]">
+                                        {`${runners[runner]} -m pip install "httpx2>=2.12.0"`}
+                                    </code>.
+                                </li>
+                            )}
+                            <li>
+                                From the MONA project directory, run the command above.
+                                {runner === "uv" && <> <code>uv</code> installs <code>httpx2</code> automatically.</>}
+                            </li>
                             <li>Sign in using your MONA credentials.</li>
                             <li>Configure and enable your agent below. Bridge will connect automatically.</li>
                             <li>Keep Bridge running to receive and analyze new anomalies.</li>
