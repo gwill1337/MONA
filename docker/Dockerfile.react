@@ -1,4 +1,3 @@
-# ---------- Build ----------
 FROM node:20-alpine AS build
 
 WORKDIR /app
@@ -11,12 +10,24 @@ ARG VITE_API_URL
 ARG VITE_API_VER
 RUN npm run build
 
+# Rebuild Caddy until the upstream image includes the Go security fixes.
+FROM golang:1.27.5-alpine AS caddy-build
+WORKDIR /build
+# Use the stock entry point with Caddy as a dependency so its version is recorded.
+RUN go mod init mona.local/caddy && \
+    go get github.com/caddyserver/caddy/v2/cmd/caddy@v2.11.9 \
+        github.com/klauspost/compress@v1.20.2 golang.org/x/net@v0.64.0 && \
+    cp "$(go list -m -f '{{.Dir}}' github.com/caddyserver/caddy/v2)/cmd/caddy/main.go" . && \
+    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /usr/bin/caddy .
 
-FROM caddy:2.11.9-alpine
+FROM alpine:3.24
+RUN apk upgrade --no-cache && apk add --no-cache ca-certificates mailcap && \
+    mkdir -p /data/caddy /config/caddy && chown -R 10001:10001 /data /config
+ENV XDG_CONFIG_HOME=/config XDG_DATA_HOME=/data
 
+COPY --from=caddy-build /usr/bin/caddy /usr/bin/caddy
 COPY docker/caddy/ /etc/caddy/
 COPY --from=build /app/dist /srv
-RUN chown -R 10001:10001 /data /config
 USER 10001:10001
 
 EXPOSE 8080 8443
