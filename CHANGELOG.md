@@ -2,6 +2,53 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2.0.0] - Unreleased
+### Added
+- frontend: Added fleet overview with median and 10th–90th percentile range for more than five devices.
+- frontend: Added anomaly intervals and raw metric readings within ±5 minutes of anomalies and peaks.
+- frontend: Added device search, status filters and pagination to the admin page.
+- integrations: Added AI agents via MONA Bridge (Codex, Antigravity, Claude Code, OpenCode, GitHub Copilot, Cursor Agent) and OpenAI-compatible APIs with saved anomaly reports.
+- integrations: Added outgoing webhooks with cooldowns and test delivery.
+- mcp: Added API key management with expiration, revocation, last usage and write access controls.
+- mcp: Added `get_anomaly_context`, `get_similar_anomalies` and `get_agent_reports`.
+- backend: Added per-device detection checkpoints for restarts and late metric corrections.
+- backend: Added optional daily metric rotation with AVG, MIN, MAX and COUNT at 03:00 UTC, disabled by default.
+- backend: Added BRIN index on `metrics.timestamp`.
+- monitoring: Added five-minute averages for anomaly reasons and `MonaAnomalyCollectorUnavailable` alert.
+- infra: Added Caddy with three web access modes: `local`, `lan` and `internal` with HTTPS.
+- benchmarks: Added synthetic CPU and RAM benchmarks for detection accuracy, delay and false positives.
+- harness: Added AI coding agent instructions, architecture checks, development workflows and a unified Python check runner.
+
+### Changed
+- ml: Replaced Isolation Forest with MONA Hybrid using MONA Shape, MONA Trend and per-device MONA Adaptive GB after seven full days of history.
+- ml: Enhanced detection of sustained CPU pressure, recurring workloads, recovery and high RAM baselines.
+- ml: Updated manual training to accept 1.5–168 hours of history and exclude known anomalies and nearby high usage.
+- ml: Grouped signals within 7.5 minutes into one episode and changed anomaly scoring to a 0–1 pressure scale.
+- backend: Split metric collection and anomaly detection into separate Celery queues with ML worker autoscaling.
+- backend: Optimized anomaly queries and device processing through batching.
+- backend: Split SQLAlchemy models and Pydantic schemas into separate domain modules.
+- frontend: Updated dashboard layout, model controls and training guidance.
+- frontend: Updated metric charts to display archived averages, ranges and sample counts.
+- frontend: Switched API requests to the same origin as the web UI.
+- mcp: Added interval summaries to `get_device_metrics` and anomaly ID filtering to `get_mona_anomalies`.
+- mcp: Enhanced `get_mona_health` with optional health probe details.
+- monitoring: Grouped anomaly alerts by device and included reasons and five-minute averages in notifications.
+- docs: Updated configuration, architecture, integrations and in-app documentation.
+
+### Fixed
+- backend: Fixed metric collection for unavailable devices and incomplete CPU/RAM pairs while preserving valid zeros.
+- backend: Prevented authentication validation errors from exposing submitted credentials.
+- ml: Fixed anomaly detection after late metric corrections and device re-registration.
+- monitoring: Fixed anomaly alerts disappearing between Prometheus scrapes.
+- frontend: Fixed dashboard date selector overflow and reload button shifts.
+- frontend: Fixed white viewport gaps and disappearing mobile header while scrolling.
+
+### Breaking changes
+- ml: Removed Isolation Forest settings and archived previous manual models. Run `alembic upgrade head` before starting v2 workers.
+- mcp: Existing and new API keys are read-only by default. Enable write access explicitly.
+- infra: Published ports now bind to localhost by default. Configure `APP_MODE` and `APP_BIND` for LAN access.
+- monitoring: Replaced `MonaMLAnomalyDetected` with `MonaAnomalyDetected` and moved anomaly reasons to `mona_anomaly_reason_mean_percent`.
+
 ## [v1.1.0] - 2026-12-7 - UI/UX minor update
 ### Added
 - backend: Added Windows exporter support and custom device ports.
