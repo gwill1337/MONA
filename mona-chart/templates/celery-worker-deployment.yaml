@@ -4,6 +4,7 @@
 {{- end }}
 {{- range $queue := list "collect" "ml" }}
 {{- with $ }}
+{{- $agentSecret := and (eq $queue "ml") .Values.customAgent.existingSecret }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -56,6 +57,9 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            {{- with $agentSecret }}
+            {{- include "mona.customAgentMount" . | nindent 12 }}
+            {{- end }}
           livenessProbe:
             exec:
               command:
@@ -120,5 +124,8 @@ spec:
       volumes:
         - name: tmp
           emptyDir: {}
+        {{- with $agentSecret }}
+        {{- include "mona.customAgentVolume" . | nindent 8 }}
+        {{- end }}
 {{- end }}
 {{- end }}

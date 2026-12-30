@@ -1,9 +1,12 @@
+from pathlib import Path
 from typing import Literal, Self
 
 from celery import Celery
 from pydantic import SecretStr, computed_field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from redis.asyncio import from_url
+
+SECRETS_DIR = Path("/run/secrets/mona")
 
 
 class Settings(BaseSettings):
@@ -80,6 +83,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
+        secrets_dir=SECRETS_DIR if SECRETS_DIR.is_dir() else None,
         extra="ignore",
         hide_input_in_errors=True,
     )

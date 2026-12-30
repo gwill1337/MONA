@@ -91,14 +91,23 @@ http://prometheus-main-metrics.{{ .Release.Namespace }}.svc:{{ .Values.prometheu
 - name: CUSTOM_AGENT_URLS
   value: {{ .Values.customAgent.urls | toJson | quote }}
 {{- end }}
-{{- with .Values.customAgent.existingSecret }}
-- name: CUSTOM_AGENT_ENCRYPTION_KEY
-  valueFrom:
-    secretKeyRef:
-      name: {{ . | quote }}
-      key: CUSTOM_AGENT_ENCRYPTION_KEY
-      optional: true
-{{- end }}
+{{- end -}}
+
+{{- define "mona.customAgentVolume" -}}
+- name: agent-credentials
+  secret:
+    secretName: {{ . | quote }}
+    optional: true
+    defaultMode: 0440
+    items:
+      - key: CUSTOM_AGENT_ENCRYPTION_KEY
+        path: CUSTOM_AGENT_ENCRYPTION_KEY
+{{- end -}}
+
+{{- define "mona.customAgentMount" -}}
+- name: agent-credentials
+  mountPath: /run/secrets/mona
+  readOnly: true
 {{- end -}}
 
 {{- define "mona.prometheusClusterRole" -}}

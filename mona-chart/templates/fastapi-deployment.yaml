@@ -70,11 +70,19 @@ spec:
         {{- end }}
       {{- end }}
       enableServiceLinks: false
+      {{- with .Values.customAgent.existingSecret }}
+      volumes:
+        {{- include "mona.customAgentVolume" . | nindent 8 }}
+      {{- end }}
       containers:
         - name: fastapi
           image: "{{ .Values.images.fastapi.repository }}:{{ .Values.images.fastapi.tag }}"
           # checkov:skip=CKV_K8S_15:
           imagePullPolicy: {{ .Values.images.fastapi.pullPolicy }}
+          {{- with .Values.customAgent.existingSecret }}
+          volumeMounts:
+            {{- include "mona.customAgentMount" . | nindent 12 }}
+          {{- end }}
           ports:
             - containerPort: {{ .Values.fastapi.service.targetPort }}
           livenessProbe:
