@@ -12,7 +12,7 @@
   <img alt="Tech stack: Python, FastAPI, React, TypeScript, Tailwind, PostgreSQL, Redis, Docker, Kubernetes, Terraform, Prometheus, Grafana" src="https://skillicons.dev/icons?i=py,fastapi,react,ts,tailwind,postgres,redis,docker,kubernetes,terraform,prometheus,grafana&perline=12">
 </p>
 
-<h3 align="center">Open-source, self-hosted monitoring with Prometheus, MONA Hybrid anomaly detection and an MCP server for AI agents</h3>
+<h3 align="center">Open-source, self-hosted monitoring with Prometheus, MONA Hybrid anomaly detection, an MCP server and native AI integrations</h3>
 
 <p align="center">
   <a href="https://mona-eliseyar.vercel.app/">Website</a> ·
